@@ -6,6 +6,7 @@ import admin, { uploadImage } from './firebase-admin.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
+import { inicioDaJanela, janelaDiasValida } from './_janela-do-checklist.js';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
 import { TIPOS_DE_ABONO, tipoParaNovoAbono, minutosAbonadosDoLancamento } from './ponto-abonos.js';
 
@@ -3661,6 +3662,7 @@ export default async function handler(req, res) {
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS tasks TEXT');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS recurrence TEXT');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS scheduled_date TEXT');
+      await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS janela_dias INTEGER');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS require_selfie BOOLEAN DEFAULT FALSE');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS weekdays TEXT');
       await pool.query('ALTER TABLE checklist_submissions ADD COLUMN IF NOT EXISTS checklist_id INTEGER');
@@ -4345,7 +4347,7 @@ export default async function handler(req, res) {
       }
 
       if (method === 'POST') {
-        const { id, title, store, tasks, recurrence, scheduledDate, requireSelfie, weekdays, category, requireSignature, assetLinkType, assignedTo } = req.body;
+        const { id, title, store, tasks, recurrence, scheduledDate, requireSelfie, weekdays, category, requireSignature, assetLinkType, assignedTo, janelaDias } = req.body;
 
         // Criar e editar checklist é ação de quem administra. Antes bastava um
         // token válido de qualquer papel — um funcionário podia reescrever
@@ -4399,15 +4401,15 @@ export default async function handler(req, res) {
 
         if (id) {
           const { rows } = await pool.query(
-            'UPDATE checklists SET title = $1, store = $2, tasks = $3, recurrence = $4, scheduled_date = $5, require_selfie = $6, weekdays = $7, category = $8, require_signature = $9, asset_link_type = $10, assigned_to = $12 WHERE id = $11 RETURNING *',
-            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, id, assignedToVal]
+            'UPDATE checklists SET title = $1, store = $2, tasks = $3, recurrence = $4, scheduled_date = $5, require_selfie = $6, weekdays = $7, category = $8, require_signature = $9, asset_link_type = $10, assigned_to = $12, janela_dias = $13 WHERE id = $11 RETURNING *',
+            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, id, assignedToVal, janelaDiasValida(janelaDias)]
           );
           await avisarNovosAtribuidos({ store: lojaDono, antes: atribuidosAntes, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
         } else {
           const { rows } = await pool.query(
-            'INSERT INTO checklists (title, store, tasks, recurrence, scheduled_date, require_selfie, weekdays, category, require_signature, asset_link_type, assigned_to) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *',
-            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, assignedToVal]
+            'INSERT INTO checklists (title, store, tasks, recurrence, scheduled_date, require_selfie, weekdays, category, require_signature, asset_link_type, assigned_to, janela_dias) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *',
+            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, assignedToVal, janelaDiasValida(janelaDias)]
           );
           await avisarNovosAtribuidos({ store: lojaDono, antes: null, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
@@ -4441,6 +4443,16 @@ export default async function handler(req, res) {
       const { rows: checklists } = await pool.query(checklistsQuery, checklistsParams);
       const { rows: todaySubs } = await pool.query(todaySubsQuery, todaySubsParams);
       const { rows: everSubs } = await pool.query(everSubsQuery, everSubsParams);
+
+      // Checklist com janela de preenchimento vale por vários dias: quem já enviou
+      // dentro da janela atual não precisa enviar de novo. Olha os últimos 31 dias.
+      const desdeJanelaUTC = diaDeSaoPaulo(new Date(Date.now() - 31 * 86400000)) + ' 03:00:00';
+      const { rows: janelaSubs } = await pool.query(
+        store
+          ? 'SELECT checklist_id, employee_name, created_at FROM checklist_submissions WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND created_at >= $2'
+          : 'SELECT checklist_id, employee_name, created_at FROM checklist_submissions WHERE created_at >= $1',
+        store ? [store, desdeJanelaUTC] : [desdeJanelaUTC]
+      );
 
       const dayMap = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
       // O dia da semana é o de SÃO PAULO: com getDay() (UTC na Vercel), a
@@ -4502,6 +4514,15 @@ export default async function handler(req, res) {
       };
 
       return res.status(200).json(checklists.map(r => {
+        // Janela de preenchimento (semanal/mensal/trimestral/semestral com N dias):
+        // aparece do dia da repetição até N dias depois, e só some quando fecha.
+        let inicioJanela = null;
+        const comJanela = !!janelaDiasValida(r.janela_dias) && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence) && !!ancoraDe(r);
+        if (comJanela) {
+          inicioJanela = inicioDaJanela({ recurrence: r.recurrence, ancoraISO: ancoraDe(r), janelaDias: r.janela_dias, hojeISO });
+          if (filterToday && !inicioJanela) return null;
+        }
+
         if (filterToday && r.recurrence === 'weekdays') {
           let dias = [];
           try {
@@ -4515,7 +4536,7 @@ export default async function handler(req, res) {
         // se comportavam como 'daily', e o lojista via todo dia um checklist que
         // configurou como semanal ou mensal. O mesmo valia para a "Data de
         // Execução", que era obrigatória e ignorada.
-        if (filterToday && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence)) {
+        if (filterToday && !comJanela && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence)) {
           const ancora = ancoraDe(r);
           if (ancora) {
             const [aAno, aMes, aDia] = ancora.split('-').map(Number);
@@ -4584,6 +4605,10 @@ export default async function handler(req, res) {
         if (r.recurrence === 'unico' || r.recurrence === '') {
           const sub = everSubs.find(s => s.checklist_id === r.id);
           if (sub) { isCompleted = true; completedBy = sub.employee_name; }
+        } else if (inicioJanela) {
+          const desde = inicioJanela + ' 03:00:00';
+          const sub = janelaSubs.find(s => s.checklist_id === r.id && (s.created_at instanceof Date ? s.created_at.toISOString().replace('T', ' ') : String(s.created_at)) >= desde);
+          if (sub) { isCompleted = true; completedBy = sub.employee_name; }
         } else {
           const sub = todaySubs.find(s => s.checklist_id === r.id);
           if (sub) { isCompleted = true; completedBy = sub.employee_name; }
@@ -4605,7 +4630,9 @@ export default async function handler(req, res) {
           weekdays: wk, 
           completedToday: isCompleted, 
           completedBy, 
-          assigned_to: assignedList 
+          assigned_to: assignedList,
+          janelaDias: janelaDiasValida(r.janela_dias),
+          janelaInicio: inicioJanela
         };
       }).filter(Boolean));
     }

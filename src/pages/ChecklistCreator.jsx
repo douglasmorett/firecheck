@@ -98,6 +98,8 @@ export default function ChecklistCreator() {
   const [storeLabel, setStoreLabel] = useState('');
   const [recurrence, setRecurrence] = useState('');
   const [scheduledDate, setScheduledDate] = useState('');
+  // Dias em que o checklist fica liberado a partir do dia da repetição ('' = só no dia).
+  const [janelaDias, setJanelaDias] = useState('');
   const [tasks, setTasks] = useState([newTask()]);
   const [requireSelfie, setRequireSelfie] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -427,6 +429,7 @@ export default function ChecklistCreator() {
             setStore(cl.store);
             setRecurrence(cl.recurrence);
             setScheduledDate(cl.scheduled_date || cl.scheduledDate || '');
+            setJanelaDias(cl.janelaDias || cl.janela_dias || '');
             setRequireSelfie(cl.require_selfie || false);
             setCategory(cl.category || 'geral');
             setRequireSignature(cl.require_signature || false);
@@ -535,7 +538,7 @@ export default function ChecklistCreator() {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           id: id || null,
-          title, store, recurrence, scheduledDate, tasks, requireSelfie, weekdays: recurrence === 'weekdays' ? weekdays : null,
+          title, store, recurrence, scheduledDate, janelaDias: janelaDias ? Number(janelaDias) : null, tasks, requireSelfie, weekdays: recurrence === 'weekdays' ? weekdays : null,
           category, requireSignature, assetLinkType,
           assignedTo: (Array.isArray(assignedTo) && assignedTo.length > 0) ? assignedTo : null
         })
@@ -643,7 +646,7 @@ export default function ChecklistCreator() {
             <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <CalendarClock size={14} color="var(--primary)" /> Recorrência
             </label>
-            <select className="input-field" value={recurrence} onChange={e => { setRecurrence(e.target.value); setScheduledDate(''); }}>
+            <select className="input-field" value={recurrence} onChange={e => { setRecurrence(e.target.value); setScheduledDate(''); setJanelaDias(''); }}>
               {RECURRENCE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             {/* A data também aparece em Semanal e Mensal: é ela que define em qual
@@ -683,6 +686,25 @@ export default function ChecklistCreator() {
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
                     Sem data escolhida, a referência será o dia em que este checklist foi criado.
                   </span>
+                )}
+                {(recurrence === 'weekly' || POR_DIA_DO_MES[recurrence]) && (
+                  <div style={{ marginTop: '12px' }}>
+                    <label className="input-label">⏳ Quantos dias fica liberado para preencher</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max={recurrence === 'weekly' ? 7 : 31}
+                      className="input-field"
+                      value={janelaDias}
+                      placeholder="1 (só no dia)"
+                      onChange={e => setJanelaDias(e.target.value)}
+                    />
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                      {Number(janelaDias) > 1
+                        ? `A equipe pode preencher a qualquer momento nos ${janelaDias} dias a partir do dia da repetição (esse dia conta como o 1º). Depois disso ele some e só volta na próxima repetição.`
+                        : 'Deixe em branco para o checklist aparecer só no dia da repetição.'}
+                    </span>
+                  </div>
                 )}
               </div>
             )}
