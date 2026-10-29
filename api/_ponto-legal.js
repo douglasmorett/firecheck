@@ -336,3 +336,63 @@ export function apurarDia({ pares, jornada, esperadoMin, domingoOuFeriado = fals
 export function descansoEntreJornadas(saidaSeg, entradaSeg) {
   return Math.round((entradaSeg - saidaSeg) / 60);
 }
+
+// ── Prazo do banco de horas (CLT art. 59 §§ 2º, 5º e 6º) ─────────────────────
+//
+// Hora a mais que vai para o banco tem prazo para ser compensada: 6 meses no
+// acordo individual escrito, 1 ano no acordo ou convenção coletiva. O que não
+// foi compensado no prazo deixa o banco e tem de ser pago como hora extra (50%).
+// As compensações (dias com saldo negativo) usam primeiro as horas mais antigas.
+
+const somarMeses = (dataISO, meses) => {
+  const [a, m, d] = dataISO.split('-').map(Number);
+  const alvo = new Date(Date.UTC(a, m - 1 + meses, 1));
+  const ultimo = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  alvo.setUTCDate(Math.min(d, ultimo));
+  return alvo.toISOString().slice(0, 10);
+};
+
+/**
+ * `movimentos`: [{ data: 'AAAA-MM-DD', minutos }] em ordem de data (positivo
+ * = crédito, negativo = compensação/débito). Devolve o saldo que vale no banco,
+ * as horas vencidas (a pagar como extra) e as que vencem nos próximos 30 dias.
+ */
+export function prazoDoBanco(movimentos, meses = 6, hoje) {
+  const fila = []; // créditos em aberto: { data, vence, minutos }
+  const vencidas = [];
+  let devendo = 0; // compensado a mais do que havia no banco
+  const vencerAte = (dia) => {
+    while (fila.length && fila[0].vence <= dia) {
+      const c = fila.shift();
+      if (c.minutos > 0) vencidas.push({ credito_em: c.data, venceu_em: c.vence, minutos: c.minutos });
+    }
+  };
+  for (const mov of [...movimentos].sort((a, b) => a.data.localeCompare(b.data))) {
+    vencerAte(mov.data);
+    if (mov.minutos > 0) {
+      let m = mov.minutos;
+      if (devendo > 0) { const usa = Math.min(devendo, m); devendo -= usa; m -= usa; }
+      if (m > 0) fila.push({ data: mov.data, vence: somarMeses(mov.data, meses), minutos: m });
+    } else if (mov.minutos < 0) {
+      let falta = -mov.minutos;
+      while (falta > 0 && fila.length) {
+        const usa = Math.min(falta, fila[0].minutos);
+        fila[0].minutos -= usa;
+        falta -= usa;
+        if (fila[0].minutos === 0) fila.shift();
+      }
+      devendo += falta;
+    }
+  }
+  vencerAte(hoje);
+  const em30 = somarMeses(hoje, 1);
+  const aberto = fila.reduce((s, c) => s + c.minutos, 0);
+  return {
+    meses,
+    saldo_min: aberto - devendo,
+    vencidas,
+    vencidas_min: vencidas.reduce((s, v) => s + v.minutos, 0),
+    a_vencer: fila.filter((c) => c.vence <= em30).map((c) => ({ credito_em: c.data, vence_em: c.vence, minutos: c.minutos })),
+    proximo_vencimento: fila[0]?.vence || null,
+  };
+}

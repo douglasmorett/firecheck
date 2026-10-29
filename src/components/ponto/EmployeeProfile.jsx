@@ -114,6 +114,13 @@ function Janela({ titulo, onFechar, children }) {
 }
 
 export default function EmployeeProfile({ employee, onBack, schedules, userProfile, pontoRecords, onUpdateEmployee, mesSelecionado, onMesChange }) {
+  // No celular a ficha empilha (a coluna de 320 px ao lado espremia o extrato).
+  const [estreita, setEstreita] = useState(() => typeof window !== 'undefined' && window.innerWidth < 900);
+  useEffect(() => {
+    const medir = () => setEstreita(window.innerWidth < 900);
+    window.addEventListener('resize', medir);
+    return () => window.removeEventListener('resize', medir);
+  }, []);
   const [viewMode, setViewMode] = useState('list');
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -609,7 +616,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
           <ArrowLeft size={20} color="var(--text-main)" />
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '30px', marginTop: '40px', position: 'relative', zIndex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: estreita ? '16px' : '30px', marginTop: '40px', position: 'relative', zIndex: 1, flexWrap: 'wrap' }}>
           <div style={{ position: 'relative' }}>
             <div style={{ 
               width: '120px', height: '120px', borderRadius: '50%', 
@@ -639,16 +646,16 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
             <input type="file" accept="image/*" ref={fileInputRef} style={{ display: 'none' }} onChange={handlePhotoUpload} />
           </div>
 
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <h2 style={{ margin: 0, fontSize: '2.2rem', color: 'var(--text-main)', fontWeight: '800', letterSpacing: '-0.5px' }}>{employee.name}</h2>
+          <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: estreita ? '1.6rem' : '2.2rem', overflowWrap: 'anywhere', color: 'var(--text-main)', fontWeight: '800', letterSpacing: '-0.5px' }}>{employee.name}</h2>
               <span style={{ fontSize: '0.85rem', color: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.1)', padding: '4px 12px', borderRadius: '20px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <CheckCircle size={14} /> Ativo
               </span>
             </div>
             
-            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', marginTop: '12px' }}>
-              <span style={{ fontSize: '1rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: estreita ? '8px 16px' : '24px', marginTop: '12px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '1rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', overflowWrap: 'anywhere', minWidth: 0 }}>
                 <UserCircle size={18} color="var(--primary)"/> {employee.email}
               </span>
               <span style={{ fontSize: '1rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -659,7 +666,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: '24px', alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: estreita ? 'minmax(0, 1fr)' : '320px minmax(0, 1fr)', gap: '24px', alignItems: 'start' }}>
         
         {/* Sidebar: Configurações da Escala */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -1004,7 +1011,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                 <option value="saida">Saída (almoço ou fim do turno)</option>
               </select>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: estreita ? '1fr' : '1fr 1fr', gap: '12px' }}>
               <div>
                 <label className="input-label">Data</label>
                 <input type="date" className="input-field" value={batidaEmEdicao.date} onChange={e => setBatidaEmEdicao({ ...batidaEmEdicao, date: e.target.value })} />
@@ -1059,7 +1066,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                 <label className="input-label">Nome da Escala (Para identificação)</label>
                 <input type="text" className="input-field" placeholder="Ex: Comercial Seg a Sex" value={scheduleForm.name} onChange={e => setScheduleForm({...scheduleForm, name: e.target.value})} style={{ padding: '14px' }} />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: estreita ? '1fr' : '1fr 1fr', gap: '16px' }}>
                 <div>
                   <label className="input-label">Modelo Operacional</label>
                   <select className="input-field" value={scheduleForm.type} onChange={e => setScheduleForm({...scheduleForm, type: e.target.value})} style={{ padding: '14px' }}>
@@ -1079,7 +1086,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                   </div>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', backgroundColor: 'var(--bg-main)', padding: '20px', borderRadius: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: estreita ? '1fr' : '1fr 1fr', gap: '16px', backgroundColor: 'var(--bg-main)', padding: '20px', borderRadius: '16px' }}>
                 <div>
                   <label className="input-label" style={{ fontSize: '0.9rem' }}>Horário Entrada Padrão</label>
                   <input type="time" className="input-field" value={scheduleForm.hora_entrada} onChange={e => setScheduleForm({...scheduleForm, hora_entrada: e.target.value})} />

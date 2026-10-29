@@ -251,6 +251,31 @@ const semRosto = (await banco.query('SELECT 1 FROM ponto_rostos WHERE user_id = 
 const modoBia = (await banco.query('SELECT ponto_modo FROM users WHERE id = $1', [idBia])).rows[0]?.ponto_modo;
 confere('Bia recusa: rosto apagado e ela passa a bater pela conta', r.status === 200 && semRosto && modoBia === 'conta', `${modoBia}`);
 
+console.log('\n11) Prazo do banco de horas e link de download do app');
+r = await api('/api/ponto/empresa', { token: tDono, metodo: 'PUT', corpo: { doc: '11.222.333/0001-81', razaoSocial: 'Ponto Teste Comércio de Alimentos Ltda', local: 'Rua das Flores, 10', regime: 'banco', bancoMeses: 6 } });
+confere('prazo do banco salvo (6 meses)', r.status === 200 && r.dados?.empresa?.bancoMeses === 6, JSON.stringify(r.dados?.empresa || {}).slice(0, 80));
+const idDavi = await criar(`davi-${RODADA}@teste.local`, 'Davi Rocha', 'funcionario', { cpf: '71428793860', schedule_id: esc.id });
+const marcarDavi = (quando, type) => banco.query(
+  `INSERT INTO ponto_records (user_id, user_name, store, type, timestamp, marcado_em, fonte) VALUES ($1, 'Davi Rocha', $2, $3, $4::timestamp, ($4::timestamp AT TIME ZONE 'America/Sao_Paulo'), 'O')`,
+  [idDavi, LOJA, type, quando]);
+for (const [h, t] of [['08:00', 'entrada'], ['12:00', 'saida'], ['13:00', 'entrada'], ['19:00', 'saida']]) await marcarDavi(`2026-03-02T${h}:00`, t);
+// Afastado (atestado) do dia seguinte até hoje: nenhuma falta come o crédito.
+await banco.query(`INSERT INTO ponto_abonos (store, user_id, user_name, tipo, data, data_fim, observacao, criado_por) VALUES ($1, $2, 'Davi Rocha', 'atestado', '2026-03-03', $3, 'teste', 'teste')`, [LOJA, idDavi, hojeSP]);
+r = await api(`/api/ponto/banco-prazo?userId=${idDavi}`, { token: tDono });
+const pzDavi = r.dados?.funcionarios?.find((x) => x.user_id === idDavi);
+confere('2 h no banco em 02/03 não compensadas: venceram em 02/09 (pagar como extra)', r.status === 200 && pzDavi?.vencidas_min === 120 && pzDavi?.vencidas?.[0]?.venceu_em === '2026-09-02' && pzDavi?.saldo_min === 0, JSON.stringify(pzDavi || r.dados).slice(0, 200));
+r = await api('/api/ponto/banco-prazo', { token: tAna });
+confere('funcionária vê só o próprio prazo', r.status === 200 && (r.dados?.funcionarios || []).every((x) => x.user_id === idAna), `${r.status}`);
+r = await api('/api/ponto/link-de-download', { token: tAna, metodo: 'POST', corpo: { caminho: `/api/ponto/comprovante?id=${b2.id}` } });
+const dl = r.dados?.token;
+confere('o app pede o link assinado', r.status === 200 && !!dl, `${r.status}`);
+let viaLink = await fetch(`${BASE}/api/ponto/comprovante?id=${b2.id}&dl=${encodeURIComponent(dl)}`);
+confere('o link abre o PDF sem cabeçalho de login', viaLink.status === 200 && String(viaLink.headers.get('content-type')).includes('application/pdf'), `${viaLink.status}`);
+viaLink = await fetch(`${BASE}/api/ponto/comprovante?id=${lb.id}&dl=${encodeURIComponent(dl)}`);
+confere('o mesmo link não abre outro arquivo', viaLink.status === 401, `${viaLink.status}`);
+r = await api('/api/ponto/link-de-download', { token: tAna, metodo: 'POST', corpo: { caminho: '/api/ponto?store=x' } });
+confere('link só para comprovante, espelho, AFD e AEJ', r.status === 400, `${r.status}`);
+
 await banco.end();
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}: ${total - falhas}/${total}`);
 process.exit(falhas === 0 ? 0 : 1);

@@ -32,7 +32,7 @@ function DadosDoEmpregador({ podeAlterar, empresa, onSalvo }) {
     setForm({
       doc: mascaraDoc(empresa.doc), razaoSocial: empresa.razaoSocial || '', local: empresa.local || '',
       cnoCaepf: empresa.cnoCaepf || '', regime: empresa.regime === 'extra' ? 'extra' : 'banco',
-      feriadosNacionais: empresa.feriadosNacionais !== false,
+      feriadosNacionais: empresa.feriadosNacionais !== false, bancoMeses: empresa.bancoMeses === 12 ? 12 : 6,
     });
   }, [empresa]);
 
@@ -105,6 +105,17 @@ function DadosDoEmpregador({ podeAlterar, empresa, onSalvo }) {
               <button type="button" style={opcao(form.regime === 'extra')} onClick={() => setForm({ ...form, regime: 'extra' })}>Hora extra paga</button>
             </div>
           </div>
+          {/* Prazo para compensar (CLT art. 59): o que passa dele vira extra a pagar. */}
+          {form.regime === 'banco' && (
+            <div>
+              <label className="input-label">Prazo para compensar o banco</label>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" style={opcao(form.bancoMeses === 6)} onClick={() => setForm({ ...form, bancoMeses: 6 })}>6 meses (acordo individual)</button>
+                <button type="button" style={opcao(form.bancoMeses === 12)} onClick={() => setForm({ ...form, bancoMeses: 12 })}>1 ano (acordo coletivo)</button>
+              </div>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>Hora do banco que não for compensada no prazo tem de ser paga como extra (50%). O banco de horas avisa antes de vencer.</span>
+            </div>
+          )}
           <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', fontSize: '0.9rem', cursor: podeAlterar ? 'pointer' : 'default' }}>
             <input type="checkbox" checked={form.feriadosNacionais} onChange={e => setForm({ ...form, feriadosNacionais: e.target.checked })} style={{ width: '18px', height: '18px', marginTop: '2px', accentColor: 'var(--primary)' }} />
             <span><strong>Feriados nacionais automáticos</strong><br /><span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>O dia vira feriado sozinho (Natal, Tiradentes…). Trabalhou no feriado, conta extra a 100%. Feriado da cidade ou do estado você lança em "Atestados e Feriados".</span></span>

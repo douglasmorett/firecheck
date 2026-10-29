@@ -152,6 +152,17 @@ export default function BancoHorasTab({ employees, userProfile }) {
 
   useEffect(() => { carregar({ quem: 'todos' }); }, [carregar]);
 
+  // Prazo do banco (CLT art. 59): o que já venceu vira extra a pagar; o que
+  // vence em 30 dias é a hora de dar folga. Não depende do período escolhido.
+  const [prazo, setPrazo] = useState(null);
+  useEffect(() => {
+    fetch(`${API_URL}/api/ponto/banco-prazo`, { headers: auth() })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => d && setPrazo(d))
+      .catch(() => {});
+  }, []);
+  const prazoDe = (id) => prazo?.regime === 'banco' ? prazo.funcionarios.find(p => p.user_id === id) : null;
+
   const lista = dados?.funcionarios || [];
   const loja = userProfile?.store_name || userProfile?.store || '';
 
@@ -236,6 +247,25 @@ export default function BancoHorasTab({ employees, userProfile }) {
               </div>
             ))}
           </div>
+          {(() => {
+            const pz = prazoDe(f.user_id);
+            const logo = pz ? pz.a_vencer.reduce((s, c) => s + c.minutos, 0) : 0;
+            if (!pz || (!pz.vencidas_min && !logo)) return null;
+            return (
+              <div style={{ marginTop: '10px', fontSize: '0.85rem', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {pz.vencidas_min > 0 && (
+                  <p style={{ margin: 0, color: '#EF4444', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <AlertTriangle size={14} /> {formatarMinutos(pz.vencidas_min)} do banco passaram do prazo de {prazo.meses} meses sem compensar: pague como hora extra (50%).
+                  </p>
+                )}
+                {logo > 0 && (
+                  <p style={{ margin: 0, color: '#B45309' }}>
+                    {formatarMinutos(logo)} do banco vencem até {dataBR(pz.a_vencer[pz.a_vencer.length - 1].vence_em)}. Dê folga antes, ou elas viram extra a pagar.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
           {f.totais.dias_acima_do_limite_de_extra > 0 && (
             <p style={{ margin: '10px 0 0 0', fontSize: '0.85rem', color: '#EF4444', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <AlertTriangle size={14} /> {f.totais.dias_acima_do_limite_de_extra} dia(s) com mais de 2 h extras — a CLT limita a 2 h por dia (art. 59).

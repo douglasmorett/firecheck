@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
-import { marcacaoTipo7, coletorDaBatida, digitos, apurarDia, feriadosNacionais, montarAfd, montarAej, nomeDoAfd, cpfValido, cnpjValido, dh as dhDoLeiaute, dia as diaNoFuso } from './_ponto-legal.js';
+import { marcacaoTipo7, coletorDaBatida, digitos, apurarDia, feriadosNacionais, montarAfd, montarAej, nomeDoAfd, cpfValido, cnpjValido, dh as dhDoLeiaute, dia as diaNoFuso, prazoDoBanco } from './_ponto-legal.js';
 
 // ── Segurança: Connection string via env var (NUNCA hardcoded) ──
 const pool = new Pool({
@@ -2037,7 +2037,7 @@ function dadosDoRep() {
 async function empresaDaLoja(store) {
   const { rows } = await pool.query(
     `SELECT store, COALESCE(NULLIF(TRIM(store_name), ''), store) AS nome, empregador_tipo, empregador_doc, razao_social,
-            local_prestacao, cno_caepf, timezone, COALESCE(ponto_feriados_nacionais, TRUE) AS feriados_nacionais, ponto_regime
+            local_prestacao, cno_caepf, timezone, COALESCE(ponto_feriados_nacionais, TRUE) AS feriados_nacionais, ponto_regime, ponto_banco_meses
        FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master')
       ORDER BY (role = 'admin') DESC LIMIT 1`,
     [store]
@@ -2048,8 +2048,51 @@ async function empresaDaLoja(store) {
     tipoDoc: d.empregador_tipo === '2' ? '2' : '1', doc: d.empregador_doc || '',
     razaoSocial: d.razao_social || d.nome || store, local: d.local_prestacao || '', cnoCaepf: d.cno_caepf || '',
     tz: d.timezone || 'America/Sao_Paulo', feriadosNacionais: d.feriados_nacionais !== false, regime: d.ponto_regime || 'banco',
+    bancoMeses: d.ponto_banco_meses === 12 ? 12 : 6,
     completa: !!(d.empregador_doc && d.razao_social),
   };
+}
+
+/**
+ * O prazo do banco de horas de cada funcionário: refaz o saldo dia a dia dos
+ * últimos meses (o prazo + 1, para enxergar o que acabou de vencer) e aplica
+ * prazoDoBanco. Loja com hora extra paga não tem banco: devolve null.
+ */
+async function prazoDoBancoDaLoja(store, { userId = null } = {}) {
+  const empresa = await empresaDaLoja(store);
+  if (empresa.regime !== 'banco') return null;
+  const hoje = new Date().toLocaleDateString('en-CA', { timeZone: empresa.tz });
+  const [a, m] = hoje.split('-').map(Number);
+  const inicio = new Date(Date.UTC(a, m - 1 - (empresa.bancoMeses + 1), 1)).toISOString().slice(0, 10);
+  const dados = await calcularBancoDeHoras(pool, store, { userId, inicio, fim: hoje, tz: empresa.tz });
+  const porFuncionario = {};
+  for (const f of dados.funcionarios) {
+    if (f.sem_escala) continue;
+    const movimentos = f.dias.filter((d) => !d.em_andamento && d.saldo_min).map((d) => ({ data: d.data, minutos: d.saldo_min }));
+    porFuncionario[f.user_id] = { user_id: f.user_id, nome: f.nome, ...prazoDoBanco(movimentos, empresa.bancoMeses, hoje) };
+  }
+  return { meses: empresa.bancoMeses, desde: inicio, porFuncionario };
+}
+
+// ── Link de download para o app instalado ──────────────────────────────────
+// No app (Android/iOS) o PDF baixado pelo JavaScript não abre: o WebView não
+// trata download. O app pede um link assinado, que vale 5 minutos e só para
+// aquele arquivo, e abre no navegador do aparelho — sem plugin nativo novo.
+const ARQUIVOS_COM_LINK = /^\/api\/ponto\/(comprovante|espelho|afd|aej)\?/;
+function assinarLinkDoPonto(userId, caminho) {
+  const corpo = Buffer.from(JSON.stringify({ u: userId, c: caminho, e: Date.now() + 5 * 60 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`link-ponto:${corpo}`).digest('base64url');
+  return `${corpo}.${sig}`;
+}
+function lerLinkDoPonto(token, caminho) {
+  const [corpo, sig] = String(token || '').split('.');
+  if (!corpo || !sig) return null;
+  const certa = crypto.createHmac('sha256', JWT_SECRET).update(`link-ponto:${corpo}`).digest('base64url');
+  if (sig.length !== certa.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(certa))) return null;
+  let d;
+  try { d = JSON.parse(Buffer.from(corpo, 'base64url').toString()); } catch { return null; }
+  if (!d || d.e < Date.now() || d.c !== caminho) return null;
+  return d.u;
 }
 
 /** Trilha do tratamento: o antes, o depois, o motivo e quem. */
@@ -3132,7 +3175,8 @@ async function identificacaoDoEspelho(loja, dados, tz) {
     [loja, dados.inicio, dados.fim]
   );
   for (const r of fora) ((desconsideradas[r.user_id] ||= {})[r.dia] ||= []).push({ hora: r.hora, motivo: r.motivo });
-  return { empresa, pessoas, desconsideradas };
+  const prazo = await prazoDoBancoDaLoja(loja).catch(() => null);
+  return { empresa, pessoas, desconsideradas, prazo };
 }
 
 async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz, ident = null }) {
@@ -3225,6 +3269,12 @@ async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz, ident = 
       ['Descanso entre jornadas abaixo de 11 h', horasDoPonto(t.interjornada_faltou_min || 0)],
       ['DSR perdidos por falta', String(t.dsr_perdidos || 0)],
     ];
+    const pz = ident?.prazo?.porFuncionario?.[f.user_id];
+    if (pz) {
+      totais.push([`Banco: vencidas no prazo de ${ident.prazo.meses} meses (pagar como extra 50%)`, horasDoPonto(pz.vencidas_min)]);
+      const logo = pz.a_vencer.reduce((s, c) => s + c.minutos, 0);
+      if (logo) totais.push(['Banco: vence nos próximos 30 dias', horasDoPonto(logo)]);
+    }
     for (const [rotulo, valor] of totais) {
       const y = doc.y;
       doc.fillColor('#111827').font(rotulo.startsWith('Saldo') ? 'Helvetica-Bold' : 'Helvetica').fontSize(9)
@@ -3713,7 +3763,7 @@ export default async function handler(req, res) {
       // Identificação que a Portaria 671 exige no comprovante, no espelho, no
       // AFD e no AEJ: do empregador (na linha do dono) e do trabalhador.
       for (const col of [
-        'ponto_feriados_nacionais BOOLEAN DEFAULT TRUE', 'ponto_regime VARCHAR(10)',
+        'ponto_feriados_nacionais BOOLEAN DEFAULT TRUE', 'ponto_regime VARCHAR(10)', 'ponto_banco_meses INTEGER',
         'cpf VARCHAR(11)', 'pis VARCHAR(11)', 'cargo TEXT', 'data_admissao DATE', 'matricula_esocial TEXT',
         'empregador_tipo VARCHAR(1)', 'empregador_doc VARCHAR(14)', 'razao_social TEXT', 'local_prestacao TEXT', 'cno_caepf VARCHAR(14)',
       ]) await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`);
@@ -8794,6 +8844,15 @@ A mensagem é lida pelo próprio funcionário, no celular:
     let authPonto = null;
     if (url.includes('/api/ponto')) {
       authPonto = await autenticarComLojaAtual(req);
+      const dl = searchParams.get('dl');
+      if (!authPonto && dl && method === 'GET') {
+        const caminho = url.replace(/[?&]dl=[^&]*/, '').replace(/\?$/, '');
+        const uid = ARQUIVOS_COM_LINK.test(caminho) ? lerLinkDoPonto(dl, caminho) : null;
+        if (uid) {
+          const { rows: [quem] } = await pool.query('SELECT id, email, role, store FROM users WHERE id = $1', [uid]);
+          if (quem) authPonto = { id: quem.id, email: quem.email, role: quem.role, store: quem.store };
+        }
+      }
       if (!authPonto) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
       // A loja vem do token, não do cliente. Só o master consulta outras lojas.
       if (authPonto.role !== 'master') {
@@ -8829,11 +8888,13 @@ A mensagem é lida pelo próprio funcionário, no celular:
         const cnoCaepf = digitos(b.cnoCaepf).slice(0, 14) || null;
         const regime = b.regime === 'extra' ? 'extra' : 'banco';
         const feriados = b.feriadosNacionais !== false;
+        // 6 meses no acordo individual escrito; 1 ano com acordo/convenção coletiva (art. 59 §§ 2º e 5º).
+        const bancoMeses = Number(b.bancoMeses) === 12 ? 12 : 6;
         const { rowCount } = await pool.query(
           `UPDATE users SET empregador_tipo = $2, empregador_doc = $3, razao_social = $4, local_prestacao = $5, cno_caepf = $6,
-                  ponto_regime = $7, ponto_feriados_nacionais = $8
+                  ponto_regime = $7, ponto_feriados_nacionais = $8, ponto_banco_meses = $9
             WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin'`,
-          [lojaDoPonto, tipo, doc, razao, local || null, cnoCaepf, regime, feriados]
+          [lojaDoPonto, tipo, doc, razao, local || null, cnoCaepf, regime, feriados, bancoMeses]
         );
         if (rowCount === 0) return res.status(404).json({ error: 'Conta do dono da loja não encontrada.' });
         const { rows: [quem] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [authPonto.id]);
@@ -8875,6 +8936,22 @@ A mensagem é lida pelo próprio funcionário, no celular:
         }
         return res.status(200).json({ success: true });
       }
+    }
+
+    if (url.includes('/api/ponto/link-de-download') && method === 'POST') {
+      const caminho = String(req.body?.caminho || '');
+      if (!ARQUIVOS_COM_LINK.test(caminho)) return res.status(400).json({ error: 'Arquivo não permitido.' });
+      return res.status(200).json({ token: assinarLinkDoPonto(authPonto.id, caminho) });
+    }
+
+    // Prazo do banco de horas: o que vence logo e o que já venceu (vira extra a pagar).
+    if (url.includes('/api/ponto/banco-prazo') && method === 'GET') {
+      const gestor = await podeGerirPonto(authPonto);
+      const pedido = searchParams.get('userId') ? Number(searchParams.get('userId')) : null;
+      const userId = gestor ? pedido : Number(authPonto.id);
+      const prazo = await prazoDoBancoDaLoja(lojaDoPonto, { userId });
+      if (!prazo) return res.status(200).json({ regime: 'extra', funcionarios: [] });
+      return res.status(200).json({ regime: 'banco', meses: prazo.meses, desde: prazo.desde, funcionarios: Object.values(prazo.porFuncionario) });
     }
 
     // O próprio funcionário aceita (ou recusa) o uso do rosto no ponto da loja.
