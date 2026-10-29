@@ -223,6 +223,34 @@ confere('08: identificação do programa de tratamento', porTipo('08')[0]?.start
 const t99 = porTipo('99')[0]?.split('|').slice(1).map(Number) || [];
 confere('99: contagem de cada tipo bate', ['01', '02', '03', '04', '05', '06', '07', '08'].every((t, i) => t99[i] === porTipo(t).length), porTipo('99')[0]);
 
+console.log('\n10) Espelho (art. 84) e aceite da biometria (LGPD)');
+const pdf = async (caminho, token) => {
+  const resp = await fetch(BASE + caminho, { headers: { Authorization: `Bearer ${token}` } });
+  return { status: resp.status, tipo: resp.headers.get('content-type') || '', tamanho: (await resp.arrayBuffer()).byteLength };
+};
+let e = await pdf('/api/ponto/espelho', tAna);
+confere('funcionária baixa o próprio espelho (PDF)', e.status === 200 && e.tipo.includes('application/pdf') && e.tamanho > 1500, `${e.status} ${e.tamanho}`);
+e = await pdf(`/api/ponto/espelho?userId=${idBia}`, tAna);
+confere('mas não o da colega', e.status === 403, `${e.status}`);
+e = await pdf(`/api/ponto/espelho?userId=${idCaio}&inicio=2026-10-12&fim=2026-10-18`, tDono);
+confere('o dono baixa o do Caio, com a semana apurada', e.status === 200 && e.tamanho > 1500, `${e.status} ${e.tamanho}`);
+const descritor = JSON.stringify(Array.from({ length: 128 }, (_, i) => Math.sin(i) / 10));
+for (const id of [idAna, idBia]) {
+  await banco.query(
+    `INSERT INTO ponto_rostos (user_id, store, descritor, modelo, consentimento_texto, consentimento_em, cadastrado_por, cadastrado_em)
+     VALUES ($1, $2, $3, 'teste', 'Autorizo o uso do meu rosto para registrar o ponto.', NOW(), 'dono', NOW())
+     ON CONFLICT (user_id) DO NOTHING`, [id, LOJA, descritor]);
+}
+r = await api(`/api/ponto/today?userId=${idAna}&store=${encodeURIComponent(LOJA)}`, { token: tAna });
+confere('today diz: rosto cadastrado, falta o aceite dela, com o texto', r.dados?.rosto?.cadastrado === true && r.dados?.rosto?.aceito === false && /Autorizo/.test(r.dados?.rosto?.texto || ''), JSON.stringify(r.dados?.rosto));
+r = await api('/api/ponto/consentimento-rosto', { token: tAna, metodo: 'POST', corpo: { aceito: true } });
+const aceite = (await banco.query('SELECT aceite_funcionario_em FROM ponto_rostos WHERE user_id = $1', [idAna])).rows[0];
+confere('Ana aceita: gravado', r.status === 200 && !!aceite?.aceite_funcionario_em);
+r = await api('/api/ponto/consentimento-rosto', { token: tBia, metodo: 'POST', corpo: { aceito: false } });
+const semRosto = (await banco.query('SELECT 1 FROM ponto_rostos WHERE user_id = $1', [idBia])).rows.length === 0;
+const modoBia = (await banco.query('SELECT ponto_modo FROM users WHERE id = $1', [idBia])).rows[0]?.ponto_modo;
+confere('Bia recusa: rosto apagado e ela passa a bater pela conta', r.status === 200 && semRosto && modoBia === 'conta', `${modoBia}`);
+
 await banco.end();
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}: ${total - falhas}/${total}`);
 process.exit(falhas === 0 ? 0 : 1);

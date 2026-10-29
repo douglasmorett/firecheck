@@ -1855,6 +1855,10 @@ async function garantirPontoFacial() {
   // De onde veio a batida: 'app' (conta do funcionário) ou 'quiosque'. Nulo
   // é batida antiga, do app.
   await pool.query('ALTER TABLE ponto_records ADD COLUMN IF NOT EXISTS origem VARCHAR(20)');
+  // Aceite do PRÓPRIO funcionário (LGPD, art. 11: biometria é dado sensível e
+  // o consentimento é do titular). O cadastro pelo gestor continua, mas a
+  // ficha mostra quem ainda não aceitou, e quem recusa tem o rosto apagado.
+  await pool.query('ALTER TABLE ponto_rostos ADD COLUMN IF NOT EXISTS aceite_funcionario_em TIMESTAMPTZ');
   await pool.query('ALTER TABLE ponto_records ADD COLUMN IF NOT EXISTS quiosque_id INTEGER');
   await pool.query('ALTER TABLE ponto_records ADD COLUMN IF NOT EXISTS rosto_distancia REAL');
   // Como o funcionário bate ponto: 'conta', 'loja' ou 'ambos' (nulo = ambos,
@@ -3043,6 +3047,16 @@ function linhaDoEspelho(d) {
   else if (d.falta) ocorrencia = 'Falta';
   else if (d.incompleto) ocorrencia = 'Batida faltando';
   else if (d.folga) ocorrencia = d.batidas.length ? 'Folga trabalhada' : 'Folga';
+  // O que a apuração da CLT achou no dia (art. 58, 59, 66, 71 e 73).
+  const achados = [];
+  if (d.extra50_min) achados.push(`Extra 50%: ${horasDoPonto(d.extra50_min)}`);
+  if (d.extra100_min) achados.push(`Extra 100%: ${horasDoPonto(d.extra100_min)}`);
+  if (d.atraso_min) achados.push(`Atraso/saída antecipada: ${horasDoPonto(d.atraso_min)}`);
+  if (d.noturno_min) achados.push(`Noturno: ${horasDoPonto(d.noturno_min)}`);
+  if (d.intervalo_suprimido_min) achados.push(`Intervalo suprimido: ${horasDoPonto(d.intervalo_suprimido_min)}`);
+  if (d.interjornada_faltou_min) achados.push(`Descanso entre jornadas abaixo de 11 h (faltou ${horasDoPonto(d.interjornada_faltou_min)})`);
+  if (d.acima_do_limite_de_extra) achados.push('Acima de 2 h extras');
+  if (achados.length) ocorrencia = [ocorrencia, ...achados].filter(Boolean).join(' · ');
   const [a, m, dd] = d.data.split('-').map(Number);
   return {
     data: dataBRdoPonto(d.data),
@@ -3084,7 +3098,40 @@ function csvDoFechamento(dados) {
 }
 
 /** Espelho de ponto em PDF: uma seção (uma ou mais páginas) por funcionário, como a impressão da aba Banco de horas. */
-async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz }) {
+function formatarDocDoPonto(d, tipo) {
+  const v = digitos(d);
+  if (tipo === '2' || v.length === 11) return v.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  return v.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+}
+
+// Identificação para o espelho: empregador, trabalhadores (CPF, cargo,
+// admissão, jornada) e as marcações desconsideradas de cada dia.
+async function identificacaoDoEspelho(loja, dados, tz) {
+  const empresa = await empresaDaLoja(loja);
+  const ids = dados.funcionarios.map(f => f.user_id);
+  const pessoas = {};
+  if (ids.length) {
+    const { rows } = await pool.query('SELECT id, cpf, cargo, data_admissao FROM users WHERE id = ANY($1::int[])', [ids]);
+    for (const r of rows) pessoas[r.id] = { cpf: r.cpf, cargo: r.cargo, admissao: r.data_admissao ? new Date(r.data_admissao).toISOString().slice(0, 10) : null };
+    for (const id of ids) {
+      const e = await carregarEscalaDoFuncionario(pool, id).catch(() => null);
+      const sc = e?.schedule;
+      if (sc && pessoas[id]) pessoas[id].jornada = sc.intervalo_inicio && sc.intervalo_fim
+        ? `${sc.hora_entrada}–${sc.intervalo_inicio} e ${sc.intervalo_fim}–${sc.hora_saida}` : `${sc.hora_entrada}–${sc.hora_saida}`;
+    }
+  }
+  const desconsideradas = {};
+  const { rows: fora } = await pool.query(
+    `SELECT user_id, to_char(timestamp, 'YYYY-MM-DD') AS dia, to_char(timestamp, 'HH24:MI') AS hora, COALESCE(desconsiderada_motivo, 'sem motivo') AS motivo
+       FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND desconsiderada = TRUE AND timestamp::date BETWEEN $2 AND $3
+      ORDER BY timestamp`,
+    [loja, dados.inicio, dados.fim]
+  );
+  for (const r of fora) ((desconsideradas[r.user_id] ||= {})[r.dia] ||= []).push({ hora: r.hora, motivo: r.motivo });
+  return { empresa, pessoas, desconsideradas };
+}
+
+async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz, ident = null }) {
   // Import sob demanda: o pdfkit só carrega na rota que gera o fechamento.
   const { default: PDFDocument } = await import('pdfkit');
   const doc = new PDFDocument({ size: 'A4', margin: 36, info: { Title: `Espelho de ponto — ${loja} — ${textoDoPeriodo(inicio, fim)}`, Author: 'FireCheck' } });
@@ -3129,16 +3176,30 @@ async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz }) {
     if (n > 0) doc.addPage();
     deQuem = f.nome;
     doc.fillColor('#111827').font('Helvetica-Bold').fontSize(14).text('Espelho de Ponto e Banco de Horas', X, doc.page.margins.top);
-    doc.moveDown(0.3).font('Helvetica').fontSize(9.5)
-      .text(`${loja} · Período: ${dataBRdoPonto(inicio)} a ${dataBRdoPonto(fim)}${parcial ? ' (parcial)' : ''}`)
-      .text(`Colaborador: ${f.nome} · ${f.escala ? `Escala: ${f.escala}` : 'Sem escala vinculada (sem horas esperadas nem saldo)'}`);
+    // Identificação do art. 84 da Portaria 671: empregador, trabalhador,
+    // jornada contratual e período.
+    const emp = ident?.empresa;
+    const pes = ident?.pessoas?.[f.user_id] || {};
+    const docEmp = emp?.doc ? (emp.tipoDoc === '2' ? 'CPF ' : 'CNPJ ') + formatarDocDoPonto(emp.doc, emp.tipoDoc) : 'CNPJ não informado';
+    doc.moveDown(0.3).font('Helvetica').fontSize(9)
+      .text(`Empregador: ${emp?.razaoSocial || loja} · ${docEmp}${emp?.local ? ` · ${emp.local}` : ''}`)
+      .text(`Período: ${dataBRdoPonto(inicio)} a ${dataBRdoPonto(fim)}${parcial ? ' (parcial)' : ''}`)
+      .text(`Trabalhador: ${f.nome} · CPF ${pes.cpf ? formatarDocDoPonto(pes.cpf, '2') : 'não informado'}${pes.cargo ? ` · ${pes.cargo}` : ''}${pes.admissao ? ` · admissão ${dataBRdoPonto(pes.admissao)}` : ''}`)
+      .text(f.escala
+        ? `Jornada contratual: ${f.escala}${pes.jornada ? ` (${pes.jornada})` : ''}`
+        : 'Sem escala vinculada (sem horas esperadas nem saldo)');
     doc.moveDown(0.6);
     desenharLinha(COLUNAS.map(c => c[0]), true, '#f3f4f6');
     let temManual = false;
+    let temDesconsiderada = false;
     for (const d of f.dias) {
       const l = linhaDoEspelho(d);
       if (d.batidas.some(b => b.is_manual)) temManual = true;
-      desenharLinha([`${l.semana} ${l.data}`, l.batidas.join(' · '), l.trabalhado, l.esperado, l.abonado, l.saldo, l.ocorrencia], false, null);
+      // Marcações efetuadas E tratadas (art. 84): a desconsiderada aparece, com o motivo.
+      const fora = ident?.desconsideradas?.[f.user_id]?.[d.data] || [];
+      if (fora.length) temDesconsiderada = true;
+      const batidas = [...l.batidas, ...fora.map(x => `(desconsiderada ${x.hora}: ${x.motivo})`)];
+      desenharLinha([`${l.semana} ${l.data}`, batidas.join(' · '), l.trabalhado, l.esperado, l.abonado, l.saldo, l.ocorrencia], false, null);
     }
 
     // Totais, nota e assinaturas não se separam numa quebra de página.
@@ -3152,6 +3213,13 @@ async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz }) {
       ['Saldo do banco de horas', saldoDoPonto(t.saldo_min)],
       ['Faltas', String(t.faltas)],
       ['Dias com batida faltando', String(t.dias_incompletos)],
+      ['Horas extras a 50%', horasDoPonto(t.extra50_min || 0)],
+      ['Horas extras a 100% (domingo/feriado)', horasDoPonto(t.extra100_min || 0)],
+      ['Horas noturnas (22h–5h)', horasDoPonto(t.noturno_min || 0)],
+      ['Atrasos e saídas antecipadas', horasDoPonto(t.atraso_min || 0)],
+      ['Intervalo suprimido (art. 71)', horasDoPonto(t.intervalo_suprimido_min || 0)],
+      ['Descanso entre jornadas abaixo de 11 h', horasDoPonto(t.interjornada_faltou_min || 0)],
+      ['DSR perdidos por falta', String(t.dsr_perdidos || 0)],
     ];
     for (const [rotulo, valor] of totais) {
       const y = doc.y;
@@ -3160,9 +3228,12 @@ async function pdfDoFechamento(dados, { loja, inicio, fim, parcial, tz }) {
         .text(valor, X + 200, y, { width: 70, align: 'right' });
       doc.y = y + 14;
     }
-    if (temManual) {
-      doc.font('Helvetica').fontSize(7.5).fillColor('#6b7280').text('* batida lançada ou corrigida pelo gestor.', X, doc.y + 4);
+    if (temManual || temDesconsiderada) {
+      doc.font('Helvetica').fontSize(7.5).fillColor('#6b7280').text(
+        '* marcação incluída pelo gestor, com motivo. As desconsideradas continuam guardadas, como a Portaria 671 exige; o motivo de cada uma está entre parênteses.',
+        X, doc.y + 4, { width: LARGURA });
     }
+    if (doc.y + 70 > fundoDaPagina()) novaPagina();
     const yAssinatura = doc.y + 44;
     doc.moveTo(X, yAssinatura).lineTo(X + 220, yAssinatura)
       .moveTo(X + LARGURA - 220, yAssinatura).lineTo(X + LARGURA, yAssinatura)
@@ -3299,7 +3370,7 @@ async function enviarFechamentoDoPonto({ store, inicio, fim, parcial = false, en
     }
     const nomeDaLoja = dono.loja;
     const sufixo = `${String(nomeDaLoja).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'loja'}-${inicio}-a-${fim}`;
-    const pdf = await pdfDoFechamento(dados, { loja: nomeDaLoja, inicio, fim, parcial, tz });
+    const pdf = await pdfDoFechamento(dados, { loja: nomeDaLoja, inicio, fim, parcial, tz, ident: await identificacaoDoEspelho(loja, dados, tz) });
     const envio = await enviarEmail({
       para,
       assunto: `${parcial ? 'Ponto parcial' : 'Fechamento do ponto'} — ${nomeDaLoja} — ${textoDoPeriodo(inicio, fim)}`,
@@ -8523,7 +8594,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
            VALUES ($1, $2, $3, $4, $5, NOW(), $6, NOW())
            ON CONFLICT (user_id) DO UPDATE SET store = EXCLUDED.store, descritor = EXCLUDED.descritor, modelo = EXCLUDED.modelo,
              consentimento_texto = EXCLUDED.consentimento_texto, consentimento_em = NOW(),
-             cadastrado_por = EXCLUDED.cadastrado_por, cadastrado_em = NOW()
+             cadastrado_por = EXCLUDED.cadastrado_por, cadastrado_em = NOW(), aceite_funcionario_em = NULL
            RETURNING cadastrado_em, cadastrado_por`,
           [alvo.id, alvo.store, JSON.stringify(descritor), String(modelo || 'face-api').slice(0, 60),
            termoDoRosto(nomeDaLoja[0]?.store_name || alvo.store), gestorRosto.email || 'Gestor']
@@ -8802,6 +8873,18 @@ A mensagem é lida pelo próprio funcionário, no celular:
       }
     }
 
+    // O próprio funcionário aceita (ou recusa) o uso do rosto no ponto da loja.
+    // Recusou: o rosto sai na hora, e ele passa a bater pelo app.
+    if (url.includes('/api/ponto/consentimento-rosto') && method === 'POST') {
+      await garantirPontoFacial();
+      const aceito = req.body?.aceito === true;
+      const { rowCount } = aceito
+        ? await pool.query('UPDATE ponto_rostos SET aceite_funcionario_em = NOW() WHERE user_id = $1', [authPonto.id])
+        : await pool.query('DELETE FROM ponto_rostos WHERE user_id = $1', [authPonto.id]);
+      if (!aceito) await pool.query("UPDATE users SET ponto_modo = 'conta' WHERE id = $1", [authPonto.id]);
+      return res.status(200).json({ success: true, aceito, alterado: rowCount > 0 });
+    }
+
     // Os comprovantes do próprio trabalhador (a Portaria pede os das últimas 48 h
     // disponíveis; aqui ficam os de 31 dias).
     if (url.includes('/api/ponto/comprovantes') && method === 'GET') {
@@ -8969,6 +9052,20 @@ A mensagem é lida pelo próprio funcionário, no celular:
       return res.status(200).send(Buffer.from(texto, 'latin1'));
     }
 
+    if (url.includes('/api/ponto/espelho') && method === 'GET') {
+      const gestor = await podeGerirPonto(authPonto);
+      const pedido = searchParams.get('userId') ? Number(searchParams.get('userId')) : null;
+      const userId = gestor ? pedido : Number(authPonto.id);
+      if (!gestor && pedido && pedido !== Number(authPonto.id)) return res.status(403).json({ error: 'Você só pode baixar o seu próprio espelho.' });
+      const empresa = await empresaDaLoja(lojaDoPonto);
+      const { inicio, fim } = periodoDoArquivo(empresa.tz);
+      const dados = await calcularBancoDeHoras(pool, lojaDoPonto, { userId, inicio, fim, tz: empresa.tz });
+      const pdf = await pdfDoFechamento(dados, { loja: empresa.nome, inicio: dados.inicio, fim: dados.fim, parcial: dados.fim >= new Date().toLocaleDateString('en-CA', { timeZone: empresa.tz }), tz: empresa.tz, ident: await identificacaoDoEspelho(lojaDoPonto, dados, empresa.tz) });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename=espelho-de-ponto-${inicio}-a-${fim}.pdf`);
+      return res.status(200).send(pdf);
+    }
+
     // A trilha do tratamento (quem desconsiderou, incluiu ou corrigiu, quando e por quê).
     if (url.includes('/api/ponto/tratamentos') && method === 'GET') {
       if (!(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Somente quem gerencia o ponto vê a trilha.' });
@@ -9024,8 +9121,10 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // pela própria conta e manda para o tablet.
       await garantirPontoFacial();
       const { rows: modoDele } = await pool.query('SELECT ponto_modo FROM users WHERE id = $1', [userId]);
+      const { rows: [rostoDele] } = await pool.query('SELECT consentimento_texto, aceite_funcionario_em FROM ponto_rostos WHERE user_id = $1', [userId]);
       return res.status(200).json({
         modo: modoDePonto(modoDele[0]?.ponto_modo),
+        rosto: { cadastrado: !!rostoDele, aceito: !!rostoDele?.aceite_funcionario_em, texto: rostoDele?.consentimento_texto || null },
         entrada: entrada ? entrada.hora_local : null,
         saida: saida ? saida.hora_local : null,
         entradaRecord: entrada || null,
