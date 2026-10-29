@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
-import { marcacaoTipo7, coletorDaBatida, digitos } from './_ponto-legal.js';
+import { marcacaoTipo7, coletorDaBatida, digitos, apurarDia, feriadosNacionais, montarAfd, montarAej, nomeDoAfd, cpfValido, cnpjValido, dh as dhDoLeiaute, dia as diaNoFuso } from './_ponto-legal.js';
 
 // ── Segurança: Connection string via env var (NUNCA hardcoded) ──
 const pool = new Pool({
@@ -1601,9 +1601,23 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND data <= $3 AND COALESCE(data_fim, data) >= $2`,
     [store, inicio, ultimoDia]
   );
+  // Feriados nacionais entram sozinhos (Lei 662/1949 e seguintes): antes, quem
+  // não lançava o Natal à mão via o dia como falta de todo mundo. Os estaduais
+  // e municipais continuam sendo lançados na aba de feriados.
+  const { rows: [cfgPonto] } = await pool.query(
+    "SELECT COALESCE(ponto_feriados_nacionais, TRUE) AS nacionais FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
+    [store]
+  ).catch(() => ({ rows: [{ nacionais: true }] }));
+  const nacionais = new Map();
+  if (cfgPonto?.nacionais !== false) {
+    for (let ano = Number(inicio.slice(0, 4)); ano <= Number(ultimoDia.slice(0, 4)); ano++) {
+      for (const f of feriadosNacionais(ano)) nacionais.set(f.data, f.nome);
+    }
+  }
   const abonoDoDia = (uid, dia) =>
     abonos.find(a => a.user_id === uid && a.data <= dia && a.data_fim >= dia) ||
-    abonos.find(a => a.user_id === null && a.tipo === 'feriado' && a.data <= dia && a.data_fim >= dia) || null;
+    abonos.find(a => a.user_id === null && a.tipo === 'feriado' && a.data <= dia && a.data_fim >= dia) ||
+    (nacionais.has(dia) ? { id: null, user_id: null, tipo: 'feriado', observacao: nacionais.get(dia), arquivo_url: null, nacional: true } : null);
 
   // A primeira batida de cada um: antes dela a pessoa não usava o ponto (a loja
   // está começando, ou ela entrou depois) e o dia não é falta. A Pet Nature
@@ -1627,6 +1641,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
     // Pares entrada→saída, em sequência. Turno de mais de 16 h é batida
     // esquecida, não jornada: o par não conta e o dia fica "incompleto".
     const trabalhadoPorDia = {};
+    const paresPorDia = {};
     const incompletos = new Set();
     let aberta = null;
     for (const b of minhas) {
@@ -1636,6 +1651,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       } else if (b.type === 'saida') {
         if (aberta && b.seg - aberta.seg <= 16 * 3600) {
           trabalhadoPorDia[aberta.dia] = (trabalhadoPorDia[aberta.dia] || 0) + Math.round((b.seg - aberta.seg) / 60);
+          (paresPorDia[aberta.dia] ||= []).push({ ini: aberta.seg, fim: b.seg });
         } else {
           incompletos.add(aberta ? aberta.dia : b.dia);
         }
@@ -1645,7 +1661,11 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
     if (aberta && aberta.dia !== hoje) incompletos.add(aberta.dia);
 
     const linhas = [];
-    const tot = { trabalhado: 0, esperado: 0, abonado: 0, saldo: 0, faltas: 0, diasAbonados: 0, incompletos: 0 };
+    const tot = { trabalhado: 0, esperado: 0, abonado: 0, saldo: 0, faltas: 0, diasAbonados: 0, incompletos: 0,
+      extra50: 0, extra100: 0, noturno: 0, reducaoNoturna: 0, atraso: 0, intervaloSuprimido: 0, interjornada: 0, diasAcimaDoLimite: 0 };
+    const semanasComFalta = new Set();
+    const tolerancia = { porMarcacao: 5, diaria: 10 };
+    let ultimaSaidaSeg = null;
     for (const dia of dias) {
       if (!primeiroDia || dia < primeiroDia) continue;
       let jornada = escala ? jornadaNoDia(escala, dia) : { isWorkday: false };
@@ -1656,7 +1676,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
           ? new Date(escala.user.ponto_last_worked_day).toISOString().slice(0, 10) : null;
         const s = escala.schedule;
         const diff = base ? Math.round((Date.parse(dia) - Date.parse(base)) / 86400000) : 0;
-        jornada = { isWorkday: !base || Math.abs(diff) % 2 === 0, horaEntrada: s.hora_entrada, horaSaida: s.hora_saida, intervaloInicio: s.intervalo_inicio, intervaloFim: s.intervalo_fim };
+        jornada = { isWorkday: !!base && Math.abs(diff) % 2 === 0, horaEntrada: s.hora_entrada, horaSaida: s.hora_saida, intervaloInicio: s.intervalo_inicio, intervaloFim: s.intervalo_fim, semBase12x36: !base };
       }
       const doDia = minhas.filter(b => b.dia === dia);
       const trabalhado = trabalhadoPorDia[dia] || 0;
@@ -1666,7 +1686,24 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       const abono = abonoDoDia(p.id, dia);
       const abonado = abono && abono.tipo !== 'folga_compensada' ? esperado : 0;
       const falta = temEscala && esperado > 0 && doDia.length === 0 && !abono && !emAndamento;
-      const saldo = temEscala && !emAndamento ? trabalhado - (esperado - abonado) : null;
+      // Apuração CLT do dia: tolerância de 5/10 min (art. 58 §1º), hora noturna
+      // reduzida (art. 73), intervalo do art. 71 e extra a 50% ou, em domingo de
+      // descanso e feriado, a 100% (Súmula 146 do TST).
+      const feriado = abono?.tipo === 'feriado';
+      const domingoDeDescanso = new Date(`${dia}T12:00:00Z`).getUTCDay() === 0 && !jornada.isWorkday;
+      const ap = apurarDia({
+        pares: paresPorDia[dia] || [],
+        jornada: jornada.isWorkday ? jornada : null,
+        esperadoMin: temEscala ? esperado - abonado : 0,
+        domingoOuFeriado: feriado || domingoDeDescanso,
+        tolerancia,
+      });
+      const saldo = temEscala && !emAndamento ? ap.diferenca_min : null;
+      // Descanso entre jornadas (art. 66): 11 h entre a última saída e a 1ª entrada.
+      const primeiraEntrada = (paresPorDia[dia] || [])[0];
+      const descanso = primeiraEntrada && ultimaSaidaSeg !== null ? Math.round((primeiraEntrada.ini - ultimaSaidaSeg) / 60) : null;
+      const interjornadaFaltou = descanso !== null && descanso < 11 * 60 ? 11 * 60 - descanso : 0;
+      if ((paresPorDia[dia] || []).length) ultimaSaidaSeg = paresPorDia[dia][paresPorDia[dia].length - 1].fim;
       linhas.push({
         data: dia,
         batidas: doDia.map(({ id, type, hora, notes, is_manual, edited_by }) => ({ id, type, hora, notes, is_manual, edited_by })),
@@ -1678,6 +1715,18 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
         falta,
         incompleto: incompletos.has(dia),
         em_andamento: emAndamento,
+        trabalhado_clt_min: ap.trabalhado_min,
+        noturno_min: ap.noturno_min,
+        reducao_noturna_min: ap.reducao_noturna_min,
+        extra50_min: temEscala ? ap.extra50_min : 0,
+        extra100_min: temEscala || feriado || domingoDeDescanso ? ap.extra100_min : 0,
+        atraso_min: temEscala && !falta ? ap.atraso_min : 0,
+        intervalo_min: ap.intervalo_min,
+        intervalo_suprimido_min: ap.intervalo_suprimido_min,
+        interjornada_faltou_min: interjornadaFaltou,
+        acima_do_limite_de_extra: temEscala && ap.acima_do_limite_de_extra,
+        feriado_nome: feriado ? (abono.observacao || 'Feriado') : null,
+        sem_base_12x36: !!jornada.semBase12x36,
         abono: abono ? { id: abono.id, tipo: abono.tipo, rotulo: TIPOS_DE_ABONO[abono.tipo] || abono.tipo, observacao: abono.observacao, arquivo_url: abono.arquivo_url, feriado: abono.user_id === null } : null,
       });
       if (emAndamento) continue;
@@ -1687,8 +1736,22 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
         tot.abonado += abonado;
         tot.saldo += saldo;
       }
-      if (falta) tot.faltas++;
+      if (falta) {
+        tot.faltas++;
+        // Falta sem justificativa na semana tira o DSR dela (Lei 605/1949, art. 6º).
+        const d = new Date(`${dia}T12:00:00Z`);
+        semanasComFalta.add(new Date(d.getTime() - d.getUTCDay() * 86400000).toISOString().slice(0, 10));
+      }
       if (abono) tot.diasAbonados++;
+      const linha = linhas[linhas.length - 1];
+      tot.extra50 += linha.extra50_min;
+      tot.extra100 += linha.extra100_min;
+      tot.noturno += linha.noturno_min;
+      tot.reducaoNoturna += linha.reducao_noturna_min;
+      tot.atraso += linha.atraso_min;
+      tot.intervaloSuprimido += linha.intervalo_suprimido_min;
+      tot.interjornada += linha.interjornada_faltou_min;
+      if (linha.acima_do_limite_de_extra) tot.diasAcimaDoLimite++;
       if (incompletos.has(dia)) tot.incompletos++;
     }
     resultado.push({
@@ -1704,6 +1767,15 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
         faltas: tot.faltas,
         dias_abonados: tot.diasAbonados,
         dias_incompletos: tot.incompletos,
+        extra50_min: tot.extra50,
+        extra100_min: tot.extra100,
+        noturno_min: tot.noturno,
+        reducao_noturna_min: tot.reducaoNoturna,
+        atraso_min: tot.atraso,
+        intervalo_suprimido_min: tot.intervaloSuprimido,
+        interjornada_faltou_min: tot.interjornada,
+        dias_acima_do_limite_de_extra: tot.diasAcimaDoLimite,
+        dsr_perdidos: semanasComFalta.size,
       },
       dias: linhas,
     });
@@ -1939,6 +2011,39 @@ async function proximaBatidaDoFuncionario(userId, tz) {
   }
   const jornada = await getEmployeeScheduleForDay(pool, userId, hoje).catch(() => null);
   return { tipo, rotulo: rotuloDaBatida(tipos, tipo, almocoAgora(jornada, tz)) };
+}
+
+// O REP-P e o programa de tratamento (PTRP): o número do INPI e o
+// desenvolvedor vêm do ambiente — enquanto o registro no INPI não sai, o campo
+// segue com zeros e os arquivos já têm o formato oficial.
+function dadosDoRep() {
+  const doc = digitos(process.env.FIRECHECK_DESENVOLVEDOR_DOC || '');
+  return {
+    inpi: digitos(process.env.FIRECHECK_INPI || ''),
+    docDesenvolvedor: doc,
+    tipoDocDesenvolvedor: doc.length === 11 ? '2' : '1',
+    nomeDesenvolvedor: process.env.FIRECHECK_DESENVOLVEDOR_NOME || 'FireCheck',
+    emailDesenvolvedor: process.env.FIRECHECK_DESENVOLVEDOR_EMAIL || 'contato@firecheckapp.com.br',
+  };
+}
+
+/** Identificação do empregador (gravada na linha do dono). */
+async function empresaDaLoja(store) {
+  const { rows } = await pool.query(
+    `SELECT store, COALESCE(NULLIF(TRIM(store_name), ''), store) AS nome, empregador_tipo, empregador_doc, razao_social,
+            local_prestacao, cno_caepf, timezone, COALESCE(ponto_feriados_nacionais, TRUE) AS feriados_nacionais, ponto_regime
+       FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master')
+      ORDER BY (role = 'admin') DESC LIMIT 1`,
+    [store]
+  );
+  const d = rows[0] || {};
+  return {
+    store: d.store || store, nome: d.nome || store,
+    tipoDoc: d.empregador_tipo === '2' ? '2' : '1', doc: d.empregador_doc || '',
+    razaoSocial: d.razao_social || d.nome || store, local: d.local_prestacao || '', cnoCaepf: d.cno_caepf || '',
+    tz: d.timezone || 'America/Sao_Paulo', feriadosNacionais: d.feriados_nacionais !== false, regime: d.ponto_regime || 'banco',
+    completa: !!(d.empregador_doc && d.razao_social),
+  };
 }
 
 /** Trilha do tratamento: o antes, o depois, o motivo e quem. */
@@ -3533,6 +3638,7 @@ export default async function handler(req, res) {
       // Identificação que a Portaria 671 exige no comprovante, no espelho, no
       // AFD e no AEJ: do empregador (na linha do dono) e do trabalhador.
       for (const col of [
+        'ponto_feriados_nacionais BOOLEAN DEFAULT TRUE', 'ponto_regime VARCHAR(10)',
         'cpf VARCHAR(11)', 'pis VARCHAR(11)', 'cargo TEXT', 'data_admissao DATE', 'matricula_esocial TEXT',
         'empregador_tipo VARCHAR(1)', 'empregador_doc VARCHAR(14)', 'razao_social TEXT', 'local_prestacao TEXT', 'cno_caepf VARCHAR(14)',
       ]) await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`);
@@ -5584,7 +5690,13 @@ export default async function handler(req, res) {
             }
           }
         }
+        const { rows: [saindo] } = await pool.query('SELECT name, store, cpf FROM users WHERE id = $1', [id]);
         await pool.query('DELETE FROM users WHERE id = $1', [id]);
+        // As marcações dele ficam (a Portaria pede 5 anos); o AFD registra a saída.
+        if (saindo?.cpf) {
+          const { rows: [quem] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [authUser.id]);
+          await registrarEventoDoAfd(saindo.store, 5, { operacao: 'E', cpf: saindo.cpf, nome: saindo.name, cpfResponsavel: quem?.cpf || '' });
+        }
         // A biometria sai junto com a pessoa (LGPD: dado sensível não fica
         // guardado depois que o funcionário deixa a empresa).
         await garantirPontoFacial();
@@ -8615,6 +8727,258 @@ A mensagem é lida pelo próprio funcionário, no celular:
           return res.status(403).json({ error: 'Você só pode acessar dados de ponto da sua própria loja.' });
         }
       }
+    }
+
+    // ── Identificação, comprovante, AFD, AEJ e trilha (Portaria 671) ──────────
+    const lojaDoPonto = authPonto && (authPonto.role === 'master'
+      ? await lojaCanonica(searchParams.get('store') || req.body?.store || authPonto.store)
+      : authPonto.store);
+
+    // Empregador: CNPJ/CPF, razão social, local de prestação (AFD 1 e 2, AEJ 01,
+    // comprovante e espelho). Mudou: vira um registro tipo 2 no AFD.
+    if (url.includes('/api/ponto/empresa')) {
+      if (method === 'GET') {
+        if (!(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Somente quem gerencia o ponto vê estes dados.' });
+        const rep = dadosDoRep();
+        return res.status(200).json({ empresa: await empresaDaLoja(lojaDoPonto), rep: { inpi: rep.inpi || null, desenvolvedor: rep.nomeDesenvolvedor, temDesenvolvedor: !!rep.docDesenvolvedor } });
+      }
+      if (method === 'PUT') {
+        if (!['admin', 'master'].includes(authPonto.role)) return res.status(403).json({ error: 'Só o dono da empresa altera a identificação do empregador.' });
+        const b = req.body || {};
+        const doc = digitos(b.doc);
+        const tipo = doc.length === 11 ? '2' : '1';
+        if (tipo === '1' ? !cnpjValido(doc) : !cpfValido(doc)) return res.status(400).json({ error: 'CNPJ (ou CPF do empregador pessoa física) inválido.' });
+        const razao = String(b.razaoSocial || '').trim().slice(0, 150);
+        if (razao.length < 3) return res.status(400).json({ error: 'Informe a razão social (ou o nome do empregador).' });
+        const local = String(b.local || '').trim().slice(0, 100);
+        const cnoCaepf = digitos(b.cnoCaepf).slice(0, 14) || null;
+        const regime = b.regime === 'extra' ? 'extra' : 'banco';
+        const feriados = b.feriadosNacionais !== false;
+        const { rowCount } = await pool.query(
+          `UPDATE users SET empregador_tipo = $2, empregador_doc = $3, razao_social = $4, local_prestacao = $5, cno_caepf = $6,
+                  ponto_regime = $7, ponto_feriados_nacionais = $8
+            WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin'`,
+          [lojaDoPonto, tipo, doc, razao, local || null, cnoCaepf, regime, feriados]
+        );
+        if (rowCount === 0) return res.status(404).json({ error: 'Conta do dono da loja não encontrada.' });
+        const { rows: [quem] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [authPonto.id]);
+        await registrarEventoDoAfd(lojaDoPonto, 2, { tipoDoc: tipo, doc, cnoCaepf, razaoSocial: razao, local, cpfResponsavel: quem?.cpf || '' });
+        return res.status(200).json({ success: true, empresa: await empresaDaLoja(lojaDoPonto) });
+      }
+    }
+
+    // Trabalhador: CPF (o identificador do AFD desde a Portaria 671), PIS, cargo,
+    // admissão e matrícula do eSocial. Mudou CPF ou nome: registro tipo 5.
+    if (url.includes('/api/ponto/identificacao')) {
+      const alvoId = method === 'GET' ? searchParams.get('userId') : req.body?.userId;
+      if (!alvoId) return res.status(400).json({ error: 'userId obrigatório' });
+      const { rows: [alvo] } = await pool.query('SELECT id, name, store, role, cpf, pis, cargo, data_admissao, matricula_esocial FROM users WHERE id = $1', [alvoId]);
+      if (!alvo || (authPonto.role !== 'master' && !mesmaLoja(alvo.store, authPonto.store))) return res.status(404).json({ error: 'Funcionário não encontrado nesta loja.' });
+      const ehGestor = await podeGerirPonto(authPonto);
+      if (method === 'GET') {
+        if (!ehGestor && String(alvo.id) !== String(authPonto.id)) return res.status(403).json({ error: 'Sem permissão.' });
+        return res.status(200).json({ cpf: alvo.cpf, pis: alvo.pis, cargo: alvo.cargo, dataAdmissao: alvo.data_admissao ? new Date(alvo.data_admissao).toISOString().slice(0, 10) : null, matriculaEsocial: alvo.matricula_esocial });
+      }
+      if (method === 'PUT') {
+        if (!ehGestor) return res.status(403).json({ error: 'Somente quem gerencia o ponto altera a identificação do funcionário.' });
+        const b = req.body || {};
+        const cpf = digitos(b.cpf);
+        if (cpf && !cpfValido(cpf)) return res.status(400).json({ error: 'CPF inválido.' });
+        if (cpf) {
+          const { rows: repetido } = await pool.query('SELECT name FROM users WHERE cpf = $1 AND id <> $2 AND LOWER(TRIM(store)) = LOWER(TRIM($3)) LIMIT 1', [cpf, alvo.id, alvo.store]);
+          if (repetido.length) return res.status(409).json({ error: `Este CPF já está no cadastro de ${repetido[0].name}.` });
+        }
+        const pis = digitos(b.pis).slice(0, 11) || null;
+        const admissao = /^\d{4}-\d{2}-\d{2}$/.test(String(b.dataAdmissao || '')) ? b.dataAdmissao : null;
+        await pool.query(
+          'UPDATE users SET cpf = $2, pis = $3, cargo = $4, data_admissao = $5, matricula_esocial = $6 WHERE id = $1',
+          [alvo.id, cpf || null, pis, String(b.cargo || '').trim().slice(0, 100) || null, admissao, String(b.matriculaEsocial || '').trim().slice(0, 30) || null]
+        );
+        if ((cpf || null) !== (alvo.cpf || null) && cpf) {
+          const { rows: [quem] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [authPonto.id]);
+          await registrarEventoDoAfd(alvo.store, 5, { operacao: alvo.cpf ? 'A' : 'I', cpf, nome: alvo.name, cpfResponsavel: quem?.cpf || '' });
+        }
+        return res.status(200).json({ success: true });
+      }
+    }
+
+    // Os comprovantes do próprio trabalhador (a Portaria pede os das últimas 48 h
+    // disponíveis; aqui ficam os de 31 dias).
+    if (url.includes('/api/ponto/comprovantes') && method === 'GET') {
+      const tz = await fusoDaLoja(lojaDoPonto);
+      const { rows } = await pool.query(
+        `SELECT id, nsr, type, hash, to_char(timestamp, 'DD/MM/YYYY HH24:MI') AS quando, desconsiderada
+           FROM ponto_records WHERE user_id = $1 AND nsr IS NOT NULL AND marcado_em > now() - INTERVAL '31 days'
+          ORDER BY nsr DESC`,
+        [authPonto.id]
+      );
+      return res.status(200).json({ comprovantes: rows, timezone: tz });
+    }
+
+    // Comprovante de Registro de Ponto do Trabalhador (art. 79): PDF, ou JSON
+    // para a tela mostrar na hora.
+    if (url.includes('/api/ponto/comprovante') && method === 'GET') {
+      const id = searchParams.get('id');
+      const { rows: [m] } = await pool.query('SELECT * FROM ponto_records WHERE id = $1', [id]);
+      if (!m || (authPonto.role !== 'master' && !mesmaLoja(m.store, authPonto.store))) return res.status(404).json({ error: 'Marcação não encontrada.' });
+      if (String(m.user_id) !== String(authPonto.id) && !(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Este comprovante é de outro trabalhador.' });
+      if (!m.nsr) return res.status(404).json({ error: 'Só a marcação feita no ponto tem comprovante (esta foi incluída pelo gestor).' });
+      const empresa = await empresaDaLoja(m.store);
+      const rep = dadosDoRep();
+      const tz = empresa.tz;
+      const dados = {
+        titulo: 'Comprovante de Registro de Ponto do Trabalhador',
+        nsr: String(m.nsr).padStart(9, '0'),
+        empregador: { nome: empresa.razaoSocial, doc: empresa.doc, tipoDoc: empresa.tipoDoc, local: empresa.local },
+        trabalhador: { nome: m.user_name, cpf: m.cpf || null },
+        dataHora: dhDoLeiaute(m.marcado_em, tz),
+        quando: new Date(m.marcado_em).toLocaleString('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        tipo: m.type === 'entrada' ? 'Entrada' : 'Saída',
+        rep: rep.inpi ? `REP-P · registro no INPI nº ${rep.inpi}` : 'REP-P FireCheck (registro no INPI em andamento)',
+        coletor: { '01': 'aplicativo', '02': 'navegador', '04': 'ponto da loja (tablet)' }[m.coletor] || 'outro',
+        hash: m.hash,
+        desconsiderada: !!m.desconsiderada,
+      };
+      if (searchParams.get('formato') === 'json') return res.status(200).json(dados);
+      const { default: PDFDocument } = await import('pdfkit');
+      const doc = new PDFDocument({ size: [226, 420], margin: 14 });
+      const partes = [];
+      doc.on('data', (c) => partes.push(c));
+      const fim = new Promise((ok) => doc.on('end', ok));
+      const fmtDoc = (d, t) => !d ? 'não informado' : t === '2' ? d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4') : d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+      doc.font('Helvetica-Bold').fontSize(9.5).text(dados.titulo, { align: 'center' });
+      doc.moveDown(0.6).font('Helvetica').fontSize(8);
+      const linha = (rot, val) => { doc.font('Helvetica-Bold').text(rot, { continued: true }).font('Helvetica').text(` ${val}`); };
+      linha('NSR:', dados.nsr);
+      doc.moveDown(0.4);
+      linha('Empregador:', dados.empregador.nome);
+      linha(dados.empregador.tipoDoc === '2' ? 'CPF:' : 'CNPJ:', fmtDoc(dados.empregador.doc, dados.empregador.tipoDoc));
+      if (dados.empregador.local) linha('Local:', dados.empregador.local);
+      doc.moveDown(0.4);
+      linha('Trabalhador:', dados.trabalhador.nome);
+      linha('CPF:', fmtDoc(dados.trabalhador.cpf, '2'));
+      doc.moveDown(0.4);
+      linha('Data e hora:', dados.quando);
+      linha('Marcação:', `${dados.tipo} (${dados.coletor})`);
+      doc.moveDown(0.4);
+      doc.font('Helvetica').fontSize(7).text(dados.rep);
+      doc.moveDown(0.4).font('Helvetica-Bold').fontSize(7).text('Código hash (SHA-256):');
+      doc.font('Courier').fontSize(6.5).text(dados.hash || '');
+      if (dados.desconsiderada) doc.moveDown(0.4).font('Helvetica-Bold').fontSize(7).fillColor('#B91C1C').text('Marcação desconsiderada pelo empregador (tratamento registrado).');
+      doc.end();
+      await fim;
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename=comprovante-${dados.nsr}.pdf`);
+      return res.status(200).send(Buffer.concat(partes));
+    }
+
+    // Período dos arquivos fiscais: ?inicio=AAAA-MM-DD&fim=AAAA-MM-DD (padrão: o mês corrente).
+    const periodoDoArquivo = (tz) => {
+      const hoje = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+      const ok = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+      const inicio = ok(searchParams.get('inicio')) ? searchParams.get('inicio') : `${hoje.slice(0, 8)}01`;
+      const fim = ok(searchParams.get('fim')) ? searchParams.get('fim') : hoje;
+      return { inicio, fim };
+    };
+
+    // AFD (art. 81): as marcações originais (tipo 7, a linha gravada no momento),
+    // os cadastros (2 e 5), em ordem de NSR. Entregue ao Auditor-Fiscal quando pedido.
+    if (url.includes('/api/ponto/afd') && method === 'GET') {
+      if (!(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Somente quem gerencia o ponto gera o AFD.' });
+      const empresa = await empresaDaLoja(lojaDoPonto);
+      const { inicio, fim } = periodoDoArquivo(empresa.tz);
+      const { rows: marcacoes } = await pool.query(
+        `SELECT nsr, linha_afd AS linha FROM ponto_records
+          WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND nsr IS NOT NULL
+            AND (marcado_em AT TIME ZONE $4)::date BETWEEN $2 AND $3`,
+        [lojaDoPonto, inicio, fim, empresa.tz]
+      );
+      const { rows: eventos } = await pool.query(
+        `SELECT nsr, tipo, gravado_em, dados FROM ponto_afd_eventos
+          WHERE store = $1 AND (gravado_em AT TIME ZONE $4)::date BETWEEN $2 AND $3`,
+        [chaveDoEmpregador(lojaDoPonto), inicio, fim, empresa.tz]
+      );
+      const rep = dadosDoRep();
+      const texto = montarAfd({
+        empresa, rep, inicio, fim, tz: empresa.tz,
+        eventos: [
+          ...marcacoes.map((m) => ({ tipo: 7, nsr: Number(m.nsr), linha: m.linha })),
+          ...eventos.map((e) => ({ ...(typeof e.dados === 'string' ? JSON.parse(e.dados) : e.dados), tipo: Number(e.tipo), nsr: Number(e.nsr), gravadoEm: e.gravado_em })),
+        ],
+      });
+      res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
+      res.setHeader('Content-Disposition', `attachment; filename=${nomeDoAfd(rep, empresa)}`);
+      return res.status(200).send(Buffer.from(texto, 'latin1'));
+    }
+
+    // AEJ (arts. 82 e 83): o que o programa de tratamento fez com as marcações —
+    // horário contratual, marcações E/S/D com a fonte (O original, I incluída)
+    // e o motivo, faltas, DSR e o banco de horas.
+    if (url.includes('/api/ponto/aej') && method === 'GET') {
+      if (!(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Somente quem gerencia o ponto gera o AEJ.' });
+      const empresa = await empresaDaLoja(lojaDoPonto);
+      const { inicio, fim } = periodoDoArquivo(empresa.tz);
+      const apuracao = await calcularBancoDeHoras(pool, lojaDoPonto, { inicio, fim, tz: empresa.tz });
+      const { rows: marcas } = await pool.query(
+        `SELECT user_id, type, fonte, desconsiderada, COALESCE(desconsiderada_motivo, motivo, notes) AS motivo,
+                COALESCE(marcado_em, timestamp AT TIME ZONE $4) AS instante, to_char(timestamp, 'YYYY-MM-DD') AS dia
+           FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND timestamp::date BETWEEN $2 AND $3
+          ORDER BY timestamp ASC, id ASC`,
+        [lojaDoPonto, inicio, fim, empresa.tz]
+      );
+      const vinculos = [];
+      for (const f of apuracao.funcionarios) {
+        const { rows: [pessoa] } = await pool.query('SELECT cpf, matricula_esocial FROM users WHERE id = $1', [f.user_id]);
+        const escala = await carregarEscalaDoFuncionario(pool, f.user_id);
+        const s = escala?.schedule;
+        const horario = s && s.hora_entrada && s.hora_saida ? {
+          codigo: `E${s.id}`,
+          minutos: minutosEsperadosDaJornada({ isWorkday: true, horaEntrada: s.hora_entrada, horaSaida: s.hora_saida, intervaloInicio: s.intervalo_inicio, intervaloFim: s.intervalo_fim }),
+          pares: s.intervalo_inicio && s.intervalo_fim ? [[s.hora_entrada, s.intervalo_inicio], [s.intervalo_fim, s.hora_saida]] : [[s.hora_entrada, s.hora_saida]],
+        } : null;
+        const marcacoes = [];
+        const porDia = {};
+        for (const m of marcas.filter((x) => x.user_id === f.user_id)) {
+          const st = (porDia[m.dia] ||= { seq: 0, entrou: false });
+          if (m.desconsiderada) { marcacoes.push({ instante: m.instante, tipo: 'D', seq: Math.max(1, st.seq), fonte: m.fonte === 'I' ? 'I' : 'O', motivo: m.motivo }); continue; }
+          if (m.type === 'entrada') st.seq += 1;
+          marcacoes.push({ instante: m.instante, tipo: m.type === 'entrada' ? 'E' : 'S', seq: Math.max(1, st.seq), fonte: m.fonte === 'I' ? 'I' : 'O', motivo: m.motivo, primeiraEntrada: m.type === 'entrada' && !st.entrou });
+          if (m.type === 'entrada') st.entrou = true;
+        }
+        const ausencias = [];
+        const semanaComDsr = new Set();
+        for (const d of f.dias) {
+          if (d.em_andamento) continue;
+          if (d.falta) ausencias.push({ tipo: 2, data: d.data });
+          if (d.folga) {
+            const dt = new Date(`${d.data}T12:00:00Z`);
+            const semana = new Date(dt.getTime() - dt.getUTCDay() * 86400000).toISOString().slice(0, 10);
+            if (!semanaComDsr.has(semana)) { semanaComDsr.add(semana); ausencias.push({ tipo: 1, data: d.data }); }
+          }
+          if (empresa.regime === 'banco' && d.saldo_min) ausencias.push({ tipo: 3, data: d.data, minutos: Math.abs(d.saldo_min), movimento: d.saldo_min > 0 ? 1 : 2 });
+        }
+        vinculos.push({ id: vinculos.length + 1, cpf: pessoa?.cpf || '', nome: f.nome, matricula: pessoa?.matricula_esocial || null, horario, marcacoes, ausencias });
+      }
+      const rep = dadosDoRep();
+      const texto = montarAej({
+        empresa, rep, inicio, fim, tz: empresa.tz, vinculos,
+        ptrp: { nome: 'FireCheck', versao: '2.0', tipoDoc: rep.tipoDocDesenvolvedor, doc: rep.docDesenvolvedor, razaoSocial: rep.nomeDesenvolvedor, email: rep.emailDesenvolvedor },
+      });
+      res.setHeader('Content-Type', 'text/plain; charset=iso-8859-1');
+      res.setHeader('Content-Disposition', `attachment; filename=AEJ_${digitos(empresa.doc) || 'sem-cnpj'}_${inicio}_${fim}.txt`);
+      return res.status(200).send(Buffer.from(texto, 'latin1'));
+    }
+
+    // A trilha do tratamento (quem desconsiderou, incluiu ou corrigiu, quando e por quê).
+    if (url.includes('/api/ponto/tratamentos') && method === 'GET') {
+      if (!(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Somente quem gerencia o ponto vê a trilha.' });
+      const userId = searchParams.get('userId');
+      const { rows } = await pool.query(
+        `SELECT id, record_id, user_id, acao, antes, depois, motivo, por, em FROM ponto_tratamentos
+          WHERE store = $1 AND ($2::int IS NULL OR user_id = $2) ORDER BY em DESC LIMIT 500`,
+        [chaveDoEmpregador(lojaDoPonto), userId ? Number(userId) : null]
+      );
+      return res.status(200).json({ tratamentos: rows });
     }
 
     if (url.includes('/api/ponto/today')) {

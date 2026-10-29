@@ -237,3 +237,102 @@ export function feriadosNacionais(ano) {
   if (ano >= 2024) lista.push([`${ano}-11-20`, 'Dia Nacional de Zumbi e da Consciência Negra']);
   return lista.map(([data, nome]) => ({ data, nome })).sort((a, b) => a.data.localeCompare(b.data));
 }
+
+// ── Apuração da jornada pela CLT ─────────────────────────────────────────────
+//
+// Os horários entram em "segundos de parede" (a hora local da loja contada como
+// se fosse UTC, como o banco devolve com EXTRACT(EPOCH FROM timestamp)): assim
+// a hora do relógio é (seg / 60) % 1440, sem fuso no meio.
+
+const minutoDoRelogio = (seg) => Math.floor(seg / 60) % 1440;
+const hm = (texto) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(texto || ''));
+  return m ? +m[1] * 60 + +m[2] : null;
+};
+
+/** Minutos dentro do horário noturno urbano (22h às 5h, CLT art. 73 §2º) entre dois instantes. */
+export function minutosNoturnos(iniSeg, fimSeg) {
+  let n = 0;
+  for (let s = iniSeg; s < fimSeg; s += 60) {
+    const m = minutoDoRelogio(s);
+    if (m >= 22 * 60 || m < 5 * 60) n += 1;
+  }
+  return n;
+}
+
+/** Intervalo mínimo do art. 71: mais de 6 h → 1 h; de 4 h a 6 h → 15 min; até 4 h → nenhum. */
+export function intervaloExigido(trabalhadoMin) {
+  if (trabalhadoMin > 6 * 60) return 60;
+  if (trabalhadoMin > 4 * 60) return 15;
+  return 0;
+}
+
+/**
+ * Tolerância do art. 58 §1º: variações de até 5 min em cada marcação, somando
+ * até 10 min no dia, não são descontadas nem viram hora extra. Passou disso,
+ * conta o tempo todo (Súmula 366 do TST). Compara as batidas, em ordem, com os
+ * horários previstos do dia (entrada, saída do intervalo, volta, saída).
+ */
+export function dentroDaTolerancia(marcacoesSeg, previstos, { porMarcacao = 5, diaria = 10 } = {}) {
+  const alvo = previstos.filter((x) => x !== null);
+  if (alvo.length === 0 || marcacoesSeg.length !== alvo.length) return false;
+  let soma = 0;
+  for (let i = 0; i < alvo.length; i++) {
+    let d = Math.abs(minutoDoRelogio(marcacoesSeg[i]) - alvo[i]);
+    d = Math.min(d, 1440 - d);
+    if (d > porMarcacao) return false;
+    soma += d;
+  }
+  return soma <= diaria;
+}
+
+/**
+ * A apuração de um dia. `pares`: [{ ini, fim }] em segundos de parede.
+ * `jornada`: { horaEntrada, horaSaida, intervaloInicio, intervaloFim } (texto "HH:MM") ou null.
+ * `esperadoMin`: o que a escala manda trabalhar (já sem o intervalo); 0 em folga.
+ * `domingoOuFeriado`: o dia é descanso (domingo de folga ou feriado) — extra a 100% (Súmula 146 TST).
+ * Devolve minutos: trabalhado (com a hora noturna reduzida), noturno, extras 50/100, atraso,
+ * intervalo feito e suprimido, e se passou do limite de 2 h extras (art. 59).
+ */
+export function apurarDia({ pares, jornada, esperadoMin, domingoOuFeriado = false, tolerancia }) {
+  const ordenados = [...pares].sort((a, b) => a.ini - b.ini);
+  const real = ordenados.reduce((s, p) => s + Math.round((p.fim - p.ini) / 60), 0);
+  const noturno = ordenados.reduce((s, p) => s + minutosNoturnos(p.ini, p.fim), 0);
+  // Hora noturna de 52'30": cada 52,5 min reais valem 60 (o acréscimo é 1/7).
+  const reducao = Math.round(noturno / 7);
+  const trabalhado = real + reducao;
+
+  let intervalo = 0;
+  for (let i = 1; i < ordenados.length; i++) intervalo += Math.max(0, Math.round((ordenados[i].ini - ordenados[i - 1].fim) / 60));
+  const exigido = intervaloExigido(real);
+  const intervaloSuprimido = ordenados.length === 0 ? 0 : Math.max(0, exigido - intervalo);
+
+  let diferenca = trabalhado - (esperadoMin || 0);
+  if (jornada && esperadoMin > 0) {
+    const marcacoes = ordenados.flatMap((p) => [p.ini, p.fim]);
+    const previstos = jornada.intervaloInicio && jornada.intervaloFim
+      ? [hm(jornada.horaEntrada), hm(jornada.intervaloInicio), hm(jornada.intervaloFim), hm(jornada.horaSaida)]
+      : [hm(jornada.horaEntrada), hm(jornada.horaSaida)];
+    if (Math.abs(diferenca) <= (tolerancia?.diaria ?? 10) && dentroDaTolerancia(marcacoes, previstos, tolerancia)) diferenca = 0;
+  }
+  const extra = Math.max(0, diferenca);
+  return {
+    trabalhado_min: trabalhado,
+    real_min: real,
+    noturno_min: noturno,
+    reducao_noturna_min: reducao,
+    intervalo_min: intervalo,
+    intervalo_exigido_min: exigido,
+    intervalo_suprimido_min: intervaloSuprimido,
+    diferenca_min: diferenca,
+    extra50_min: domingoOuFeriado ? 0 : extra,
+    extra100_min: domingoOuFeriado ? extra : 0,
+    atraso_min: Math.max(0, -diferenca),
+    acima_do_limite_de_extra: extra > 120,
+  };
+}
+
+/** Descanso entre jornadas (art. 66): minutos entre a última saída de um dia e a primeira entrada do seguinte. */
+export function descansoEntreJornadas(saidaSeg, entradaSeg) {
+  return Math.round((entradaSeg - saidaSeg) / 60);
+}

@@ -135,6 +135,94 @@ const { rows: [fuso] } = await banco.query(
 confere('loja em Manaus: a hora gravada é a de Manaus, e o AFD diz -0400', fuso.parede === fuso.manaus && fuso.linha_afd.slice(30, 34) === '0400', `${fuso.parede} × ${fuso.manaus} ${fuso.linha_afd.slice(10, 34)}`);
 await banco.query("UPDATE users SET timezone = 'America/Sao_Paulo' WHERE id = $1", [idDono]);
 
+console.log('\n5) Identificação do empregador e do trabalhador');
+r = await api('/api/ponto/empresa', { token: tDono, metodo: 'PUT', corpo: { doc: '11.222.333/0001-80', razaoSocial: 'Ponto Teste Ltda' } });
+confere('CNPJ inválido: recusado', r.status === 400, `${r.status}`);
+r = await api('/api/ponto/empresa', { token: tDono, metodo: 'PUT', corpo: { doc: '11.222.333/0001-81', razaoSocial: 'Ponto Teste Comércio de Alimentos Ltda', local: 'Rua das Flores, 10 - Rio de Janeiro/RJ' } });
+confere('empresa gravada', r.status === 200 && r.dados?.empresa?.doc === '11222333000181' && r.dados?.empresa?.completa, `${r.status} ${JSON.stringify(r.dados).slice(0, 120)}`);
+r = await api('/api/ponto/empresa', { token: tAna, metodo: 'PUT', corpo: { doc: '11.222.333/0001-81', razaoSocial: 'X' } });
+confere('funcionária não altera a empresa', r.status === 403);
+r = await api('/api/ponto/identificacao', { token: tDono, metodo: 'PUT', corpo: { userId: idBia, cpf: '111.111.111-11' } });
+confere('CPF inválido: recusado', r.status === 400);
+r = await api('/api/ponto/identificacao', { token: tDono, metodo: 'PUT', corpo: { userId: idBia, cpf: '529.982.247-25' } });
+confere('CPF repetido na loja: recusado', r.status === 409, `${r.status}`);
+r = await api('/api/ponto/identificacao', { token: tDono, metodo: 'PUT', corpo: { userId: idBia, cpf: '168.995.350-09', cargo: 'Atendente', dataAdmissao: '2026-03-01' } });
+confere('identificação da Bia gravada', r.status === 200, `${r.status} ${JSON.stringify(r.dados).slice(0, 100)}`);
+const { rows: evts } = await banco.query('SELECT tipo, nsr, dados FROM ponto_afd_eventos WHERE store = LOWER(TRIM($1)) ORDER BY nsr', [LOJA]);
+confere('AFD ganhou o tipo 2 (empresa) e o tipo 5 "I" (Bia) na mesma sequência de NSR', evts.length === 2 && Number(evts[0].tipo) === 2 && Number(evts[1].tipo) === 5 && evts[1].dados.operacao === 'I' && Number(evts[0].nsr) > 3, JSON.stringify(evts.map((e) => [e.tipo, e.nsr])));
+
+console.log('\n6) Comprovante');
+r = await api(`/api/ponto/comprovante?id=${b2.id}&formato=json`, { token: tAna });
+confere('comprovante da Ana: título, NSR, CNPJ, CPF, hash', r.status === 200 && r.dados?.titulo === 'Comprovante de Registro de Ponto do Trabalhador' && r.dados?.nsr === '000000002' && r.dados?.empregador?.doc === '11222333000181' && r.dados?.trabalhador?.cpf === '52998224725' && r.dados?.hash === l2.hash && r.dados?.desconsiderada === true, `${r.status} ${JSON.stringify(r.dados).slice(0, 160)}`);
+r = await api(`/api/ponto/comprovante?id=${b2.id}`, { token: tAna });
+confere('comprovante em PDF', r.status === 200 && String(r.cabecalhos.get('content-type')).includes('application/pdf'), `${r.status}`);
+r = await api(`/api/ponto/comprovante?id=${b2.id}&formato=json`, { token: tBia });
+confere('a colega não abre o comprovante da Ana', r.status === 403, `${r.status}`);
+r = await api(`/api/ponto/comprovante?id=${corrigida.id}&formato=json`, { token: tDono });
+confere('marcação incluída pelo gestor não tem comprovante', r.status === 404);
+r = await api('/api/ponto/comprovantes', { token: tAna });
+confere('lista dos comprovantes da Ana (só as originais)', r.status === 200 && r.dados?.comprovantes?.length === 2, `${r.dados?.comprovantes?.length}`);
+
+console.log('\n7) AFD');
+const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const resAfd = await fetch(`${BASE}/api/ponto/afd?inicio=2026-01-01&fim=${hojeSP}`, { headers: { Authorization: `Bearer ${tDono}` } });
+const afd = Buffer.from(await resAfd.arrayBuffer()).toString('latin1');
+const linhasAfd = afd.split('\r\n').filter(Boolean);
+const { crc16Kermit } = await import('../../api/_ponto-legal.js');
+const cab = linhasAfd[0];
+confere('nome do arquivo no padrão (AFD + INPI + CNPJ + REP_P)', /filename=AFD0{17}11222333000181REP_P\.txt/.test(resAfd.headers.get('content-disposition') || ''), resAfd.headers.get('content-disposition'));
+confere('cabeçalho tipo 1: 302 posições, CRC confere, versão 004, CNPJ', cab.length === 302 && cab.slice(9, 10) === '1' && crc16Kermit(cab.slice(0, 298)) === cab.slice(298) && cab.slice(250, 253) === '004' && cab.slice(11, 25) === '11222333000181', `${cab.length}`);
+const t7 = linhasAfd.filter((x) => x.slice(9, 10) === '7');
+confere('tipo 7: as 4 marcações originais (inclusive a desconsiderada), iguais às gravadas', t7.length === 4 && t7.includes(l1.linha_afd) && t7.includes(l2.linha_afd), `${t7.length}`);
+const nsrs = linhasAfd.slice(1, -2).map((x) => Number(x.slice(0, 9)));
+confere('em ordem de NSR, sem buraco', nsrs.every((v, i) => i === 0 || v === nsrs[i - 1] + 1), nsrs.join(','));
+const t2 = linhasAfd.find((x) => x.slice(9, 10) === '2'), t5 = linhasAfd.find((x) => x.slice(9, 10) === '5');
+confere('tipo 2 (331) e tipo 5 (118) com CRC certo', t2?.length === 331 && crc16Kermit(t2.slice(0, 327)) === t2.slice(327) && t5?.length === 118 && crc16Kermit(t5.slice(0, 114)) === t5.slice(114), `${t2?.length} ${t5?.length}`);
+const trailer = linhasAfd[linhasAfd.length - 2];
+confere('trailer conta 1 tipo 2, 1 tipo 5 e 4 tipo 7; última linha = assinatura em .p7s', trailer === '999999999' + '000000001' + '000000000' + '000000000' + '000000001' + '000000000' + '000000004' + '9' && linhasAfd[linhasAfd.length - 1] === 'ASSINATURA_DIGITAL_EM_ARQUIVO_P7S'.padEnd(100, ' '), trailer);
+r = await api('/api/ponto/afd', { token: tAna });
+confere('funcionária não gera AFD', r.status === 403);
+
+console.log('\n8) Apuração CLT (semana de 12 a 18/10/2026)');
+const { rows: [esc] } = await banco.query(
+  `INSERT INTO work_schedules (store, name, type, hora_entrada, hora_saida, intervalo_inicio, intervalo_fim, tolerancia, saturday_active, sunday_active)
+   VALUES ($1, 'Comercial', 'fixed', '08:00', '17:00', '12:00', '13:00', 15, FALSE, FALSE) RETURNING id`, [LOJA]);
+const idCaio = await criar(`caio-${RODADA}@teste.local`, 'Caio Reis', 'funcionario', { cpf: '39053344705', schedule_id: esc.id });
+const marcar = (quando, type) => banco.query(
+  `INSERT INTO ponto_records (user_id, user_name, store, type, timestamp, marcado_em, fonte) VALUES ($1, 'Caio Reis', $2, $3, $4::timestamp, ($4::timestamp AT TIME ZONE 'America/Sao_Paulo'), 'O')`,
+  [idCaio, LOJA, type, quando]);
+const dia = async (d, ...hs) => { for (let i = 0; i < hs.length; i++) await marcar(`${d}T${hs[i]}:00`, i % 2 === 0 ? 'entrada' : 'saida'); };
+await dia('2026-10-09', '08:00', '12:00', '13:00', '17:00');
+await dia('2026-10-13', '08:03', '12:00', '13:02', '17:04');
+await dia('2026-10-14', '08:00', '12:00', '13:00', '20:00');
+await dia('2026-10-15', '06:00', '14:00');
+await dia('2026-10-18', '10:00', '14:00');
+r = await api(`/api/ponto/saldo?userId=${idCaio}&inicio=2026-10-12&fim=2026-10-18`, { token: tDono });
+const caio = r.dados?.funcionarios?.[0];
+const d = Object.fromEntries((caio?.dias || []).map((x) => [x.data, x]));
+confere('12/10 (N. Sra. Aparecida) sem lançar nada: feriado, não falta', d['2026-10-12']?.feriado_nome === 'Nossa Senhora Aparecida' && !d['2026-10-12']?.falta, JSON.stringify(d['2026-10-12'] || {}).slice(0, 120));
+confere('13/10: variações de 3, 2 e 4 min (até 5 cada, 9 no dia) = saldo 0', d['2026-10-13']?.saldo_min === 0, `${d['2026-10-13']?.saldo_min}`);
+confere('14/10: 3 h extras a 50% e alerta de mais de 2 h', d['2026-10-14']?.extra50_min === 180 && d['2026-10-14']?.acima_do_limite_de_extra === true, `${d['2026-10-14']?.extra50_min}`);
+confere('15/10: 8 h direto = 1 h de intervalo suprimido; 10 h de descanso = faltou 1 h', d['2026-10-15']?.intervalo_suprimido_min === 60 && d['2026-10-15']?.interjornada_faltou_min === 60, `${d['2026-10-15']?.intervalo_suprimido_min} ${d['2026-10-15']?.interjornada_faltou_min}`);
+confere('16/10: falta (e o DSR da semana perdido)', d['2026-10-16']?.falta === true && caio?.totais?.dsr_perdidos === 1, `${caio?.totais?.dsr_perdidos}`);
+confere('18/10 (domingo de descanso): 4 h a 100%', d['2026-10-18']?.extra100_min === 240, `${d['2026-10-18']?.extra100_min}`);
+confere('totais: 180 a 50%, 240 a 100%', caio?.totais?.extra50_min === 180 && caio?.totais?.extra100_min === 240, JSON.stringify(caio?.totais || {}).slice(0, 200));
+
+console.log('\n9) AEJ');
+const resAej = await fetch(`${BASE}/api/ponto/aej?inicio=2026-10-01&fim=${hojeSP}`, { headers: { Authorization: `Bearer ${tDono}` } });
+const aej = Buffer.from(await resAej.arrayBuffer()).toString('latin1').split('\r\n').filter(Boolean);
+const porTipo = (t) => aej.filter((x) => x.startsWith(`${t}|`));
+confere('cabeçalho 01 com CNPJ, razão social e versão 002', aej[0]?.startsWith('01|1|11222333000181|||Ponto Teste Comércio de Alimentos Ltda|2026-10-01|') && aej[0].endsWith('|002'), aej[0]);
+confere('02: REP-P (tipo 3)', porTipo('02')[0]?.startsWith('02|1|3|'));
+confere('03: um vínculo por funcionário, com CPF', porTipo('03').length >= 3 && porTipo('03').some((x) => x.endsWith('|39053344705|Caio Reis')), porTipo('03').length);
+confere('04: horário contratual da escala (480 min, 0800/1200/1300/1700)', porTipo('04').some((x) => x.endsWith('|480|0800|1200|1300|1700')), porTipo('04').join(' / '));
+const m05 = porTipo('05');
+confere('05: marcação desconsiderada (D) com motivo e incluída (I) com motivo', m05.some((x) => x.split('|')[4] === 'D' && x.endsWith('|Bateu atrasado, saiu 18:05')) && m05.some((x) => x.split('|')[6] === 'I' && x.endsWith('|Esqueceu de bater a entrada')), m05.length);
+confere('07: falta (2) e DSR (1) do Caio', porTipo('07').some((x) => x.includes('|2|2026-10-16')) && porTipo('07').some((x) => x.split('|')[2] === '1'), porTipo('07').length);
+confere('08: identificação do programa de tratamento', porTipo('08')[0]?.startsWith('08|FireCheck|'));
+const t99 = porTipo('99')[0]?.split('|').slice(1).map(Number) || [];
+confere('99: contagem de cada tipo bate', ['01', '02', '03', '04', '05', '06', '07', '08'].every((t, i) => t99[i] === porTipo(t).length), porTipo('99')[0]);
+
 await banco.end();
 console.log(`\n${falhas === 0 ? 'TUDO CERTO' : `${falhas} FALHA(S)`}: ${total - falhas}/${total}`);
 process.exit(falhas === 0 ? 0 : 1);
