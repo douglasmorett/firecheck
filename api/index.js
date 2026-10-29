@@ -2194,8 +2194,10 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
             `Loja: *${store}*\n` +
             `Tipo: *${type === 'entrada' ? '📥' : '📤'} ${rotuloBatida}*\n` +
             `Data: *${dataAtual}*\n` +
-            `Hora: *${horaAtual}*\n\n` +
-            `Seu ponto foi registrado com sucesso! ✅`;
+            `Hora: *${horaAtual}*\n` +
+            `NSR: *${String(rows[0]?.nsr ?? '').padStart(9, '0')}*\n` +
+            `Código: ${String(rows[0]?.hash || '').slice(0, 16)}…\n\n` +
+            `Seu ponto foi registrado com sucesso! ✅ O comprovante completo (PDF) fica no app, em "Meus comprovantes".`;
 
           await enviarWhatsapp({
             telefone: fullPhone,
