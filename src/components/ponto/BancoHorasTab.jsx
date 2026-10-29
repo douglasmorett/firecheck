@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Printer, ChevronDown, ChevronUp, RefreshCw, Scale } from 'lucide-react';
+import { Printer, ChevronDown, ChevronUp, RefreshCw, Scale, AlertTriangle } from 'lucide-react';
 import API_URL from '../../api';
 import { rotulosDoDia, formatarMinutos } from '../../utils/pontoBatidas';
 
@@ -17,6 +17,8 @@ const comSinal = (min) => (min > 0 ? '+' : '') + formatarMinutos(min);
 
 /** O que aparece na coluna "Ocorrência" (tela e folha impressa). */
 function ocorrenciaDoDia(d) {
+  // Feriado (nacional automático ou lançado): o nome dele, que é o que o dono procura.
+  if (d.feriado_nome) return `Feriado: ${d.feriado_nome}`;
   if (d.abono) return d.abono.rotulo + (d.abono.observacao ? ` (${d.abono.observacao})` : '');
   if (d.em_andamento) return 'Em andamento';
   if (d.falta) return 'Falta';
@@ -24,6 +26,30 @@ function ocorrenciaDoDia(d) {
   if (d.folga) return d.batidas.length ? 'Folga trabalhada' : 'Folga';
   return '';
 }
+
+// Minutos da apuração pela CLT; zero fica em branco para a tabela não virar um mar de "0h00".
+const minOuVazio = (min) => (min ? formatarMinutos(min) : '');
+
+/** Alertas da CLT no dia (coluna "Alertas"). */
+function alertasDoDia(d) {
+  const a = [];
+  if (d.acima_do_limite_de_extra) a.push('Mais de 2 h extras');
+  if (d.intervalo_suprimido_min) a.push(`Intervalo menor que o da lei (faltou ${formatarMinutos(d.intervalo_suprimido_min)})`);
+  if (d.interjornada_faltou_min) a.push(`Descanso entre jornadas menor que 11 h (faltou ${formatarMinutos(d.interjornada_faltou_min)})`);
+  if (d.sem_base_12x36) a.push('12x36 sem o último dia trabalhado na ficha');
+  return a;
+}
+
+// Totais pela CLT (art. 58 tolerância, 59 extra, 66 descanso, 71 intervalo, 73 noturno; DSR da Lei 605).
+const totaisDaClt = (t) => [
+  ['Extras 50%', formatarMinutos(t.extra50_min || 0)],
+  ['Extras 100% (domingo/feriado)', formatarMinutos(t.extra100_min || 0)],
+  ['Adicional noturno (22h às 5h)', formatarMinutos(t.noturno_min || 0)],
+  ['Atrasos', formatarMinutos(t.atraso_min || 0)],
+  ['Intervalo suprimido', formatarMinutos(t.intervalo_suprimido_min || 0)],
+  ['Descanso entre jornadas abaixo de 11 h', formatarMinutos(t.interjornada_faltou_min || 0)],
+  ['DSR perdidos por falta', String(t.dsr_perdidos || 0)],
+];
 
 const batidasComNome = (d) => {
   const nomes = rotulosDoDia(d.batidas, { emAndamento: d.em_andamento });
@@ -42,7 +68,7 @@ function imprimirFolhas(funcionarios, { inicio, fim, loja }) {
       <p class="sub"><strong>${esc(loja)}</strong> · Período: ${dataBR(inicio)} a ${dataBR(fim)}</p>
       <p class="sub">Colaborador: <strong>${esc(f.nome)}</strong>${f.escala ? ` · Escala: ${esc(f.escala)}` : ' · Sem escala vinculada'}</p>
       <table>
-        <thead><tr><th>Data</th><th>Batidas</th><th>Trabalhado</th><th>Esperado</th><th>Saldo</th><th>Ocorrência</th></tr></thead>
+        <thead><tr><th>Data</th><th>Batidas</th><th>Trabalhado</th><th>Esperado</th><th>Saldo</th><th>Extra 50%</th><th>Extra 100%</th><th>Noturno</th><th>Atraso</th><th>Ocorrência</th><th>Alertas</th></tr></thead>
         <tbody>
           ${f.dias.map(d => `<tr>
             <td>${diaDaSemana(d.data)} ${dataBR(d.data)}</td>
@@ -50,7 +76,12 @@ function imprimirFolhas(funcionarios, { inicio, fim, loja }) {
             <td>${d.trabalhado_min ? formatarMinutos(d.trabalhado_min) : ''}</td>
             <td>${d.esperado_min ? formatarMinutos(d.esperado_min - d.abonado_min) : ''}</td>
             <td>${d.saldo_min !== null && (d.saldo_min !== 0 || d.trabalhado_min) ? comSinal(d.saldo_min) : ''}</td>
+            <td>${minOuVazio(d.extra50_min)}</td>
+            <td>${minOuVazio(d.extra100_min)}</td>
+            <td>${minOuVazio(d.noturno_min)}</td>
+            <td>${minOuVazio(d.atraso_min)}</td>
             <td>${esc(ocorrenciaDoDia(d))}</td>
+            <td>${alertasDoDia(d).map(esc).join('<br>')}</td>
           </tr>`).join('')}
         </tbody>
       </table>
@@ -60,6 +91,8 @@ function imprimirFolhas(funcionarios, { inicio, fim, loja }) {
         <tr><td>Horas abonadas (atestado/feriado)</td><td>${formatarMinutos(f.totais.abonado_min)}</td></tr>
         <tr><td><strong>Saldo do banco de horas</strong></td><td><strong>${f.totais.saldo_min === null ? '—' : comSinal(f.totais.saldo_min)}</strong></td></tr>
         <tr><td>Faltas</td><td>${f.totais.faltas}</td></tr>
+        ${totaisDaClt(f.totais).map(([r, v]) => `<tr><td>${esc(r)}</td><td>${esc(v)}</td></tr>`).join('')}
+        ${f.totais.dias_acima_do_limite_de_extra ? `<tr><td><strong>Dias com mais de 2 h extras</strong></td><td><strong>${f.totais.dias_acima_do_limite_de_extra}</strong></td></tr>` : ''}
       </table>
       <div class="assinaturas">
         <div>______________________________<br>${esc(f.nome)}</div>
@@ -74,7 +107,8 @@ function imprimirFolhas(funcionarios, { inicio, fim, loja }) {
       .folha:last-child { page-break-after: auto; }
       h1 { font-size: 18px; margin: 0 0 6px 0; }
       .sub { margin: 2px 0; font-size: 13px; }
-      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 11px; }
+      @page { size: landscape; }
       th, td { border: 1px solid #ccc; padding: 4px 6px; text-align: left; vertical-align: top; }
       th { background: #f3f4f6; }
       .totais { width: 50%; margin-top: 16px; }
@@ -193,6 +227,20 @@ export default function BancoHorasTab({ employees, userProfile }) {
               </div>
             ))}
           </div>
+          {/* Apuração pela CLT (servidor): extras, noturno, atrasos e o que a lei manda vigiar. */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginTop: '12px' }}>
+            {totaisDaClt(f.totais).map(([rotulo, valor]) => (
+              <div key={rotulo} style={{ border: '1px solid var(--border-color)', borderRadius: '10px', padding: '8px 10px' }}>
+                <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-muted)' }}>{rotulo}</p>
+                <p style={{ margin: '2px 0 0 0', fontSize: '1rem', fontWeight: 'bold', color: valor === '0h00' || valor === '0' ? 'var(--text-muted)' : 'var(--text-main)' }}>{valor}</p>
+              </div>
+            ))}
+          </div>
+          {f.totais.dias_acima_do_limite_de_extra > 0 && (
+            <p style={{ margin: '10px 0 0 0', fontSize: '0.85rem', color: '#EF4444', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <AlertTriangle size={14} /> {f.totais.dias_acima_do_limite_de_extra} dia(s) com mais de 2 h extras — a CLT limita a 2 h por dia (art. 59).
+            </p>
+          )}
           {f.totais.dias_incompletos > 0 && (
             <p style={{ margin: '10px 0 0 0', fontSize: '0.85rem', color: '#F59E0B' }}>
               {f.totais.dias_incompletos} dia(s) com batida faltando — corrija na ficha do funcionário para as horas contarem.
@@ -204,7 +252,7 @@ export default function BancoHorasTab({ employees, userProfile }) {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--text-muted)' }}>
-                    {['Data', 'Batidas', 'Trabalhado', 'Esperado', 'Saldo', 'Ocorrência'].map(h => <th key={h} style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-color)' }}>{h}</th>)}
+                    {['Data', 'Batidas', 'Trabalhado', 'Esperado', 'Saldo', 'Extra 50%', 'Extra 100%', 'Noturno', 'Atraso', 'Ocorrência', 'Alertas'].map(h => <th key={h} style={{ padding: '6px 8px', borderBottom: '1px solid var(--border-color)' }}>{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -215,7 +263,12 @@ export default function BancoHorasTab({ employees, userProfile }) {
                       <td style={{ padding: '6px 8px' }}>{d.trabalhado_min ? formatarMinutos(d.trabalhado_min) : ''}</td>
                       <td style={{ padding: '6px 8px' }}>{d.esperado_min ? formatarMinutos(d.esperado_min - d.abonado_min) : ''}</td>
                       <td style={{ padding: '6px 8px', color: corDoSaldo(d.saldo_min), fontWeight: 'bold' }}>{d.saldo_min !== null && (d.saldo_min !== 0 || d.trabalhado_min) ? comSinal(d.saldo_min) : ''}</td>
-                      <td style={{ padding: '6px 8px', color: d.falta ? '#EF4444' : d.abono ? '#3B82F6' : 'var(--text-muted)' }}>{ocorrenciaDoDia(d)}</td>
+                      <td style={{ padding: '6px 8px' }}>{minOuVazio(d.extra50_min)}</td>
+                      <td style={{ padding: '6px 8px' }}>{minOuVazio(d.extra100_min)}</td>
+                      <td style={{ padding: '6px 8px' }}>{minOuVazio(d.noturno_min)}</td>
+                      <td style={{ padding: '6px 8px', color: d.atraso_min ? '#F59E0B' : undefined }}>{minOuVazio(d.atraso_min)}</td>
+                      <td style={{ padding: '6px 8px', color: d.falta ? '#EF4444' : d.abono || d.feriado_nome ? '#3B82F6' : 'var(--text-muted)' }}>{ocorrenciaDoDia(d)}</td>
+                      <td style={{ padding: '6px 8px', color: '#EF4444', fontSize: '0.8rem' }}>{alertasDoDia(d).join(' · ')}</td>
                     </tr>
                   ))}
                 </tbody>

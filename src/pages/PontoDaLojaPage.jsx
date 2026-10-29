@@ -52,6 +52,8 @@ export default function PontoDaLojaPage() {
   const [rotulo, setRotulo] = useState('');
   const [agora, setAgora] = useState(new Date());
   const [saindo, setSaindo] = useState(false);
+  // NSR da batida que acabou de sair: o número do comprovante (Portaria 671).
+  const [nsrFeito, setNsrFeito] = useState(null);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -107,6 +109,7 @@ export default function PontoDaLojaPage() {
     clearTimeout(prazoRef.current);
     setPessoa(null);
     setRotulo('');
+    setNsrFeito(null);
     mudarFase('procurando', msg);
   }, [mudarFase]);
 
@@ -261,6 +264,7 @@ export default function PontoDaLojaPage() {
     // Esta pessoa não é oferecida de novo logo em seguida (fila no relógio).
     ignorarRef.current[cand.pessoa.id] = Date.now() + 60000;
     if (r.ok) {
+      setNsrFeito(r.dados.record?.nsr ? String(r.dados.record.nsr).padStart(9, '0') : null);
       mudarFase('feito', `${rotulo || 'Ponto'} registrada às ${horaDoRegistro(r.dados.record)}, ${cand.pessoa.nome.split(' ')[0]}!`);
     } else {
       mudarFase('feito', r.dados.error || 'Não deu para registrar. Tente de novo.');
@@ -319,6 +323,12 @@ export default function PontoDaLojaPage() {
         {mensagem}
       </div>
       {fase === 'prova' && <div style={{ color: '#94a3b8', fontSize: '0.95rem' }}>Isso confirma que é você, e não uma foto.</div>}
+      {/* O tablet não imprime: o comprovante de cada batida fica no app da pessoa (Meus comprovantes). */}
+      {fase === 'feito' && nsrFeito && (
+        <div data-testid="quiosque-nsr" style={{ color: '#94a3b8', fontSize: '1rem', textAlign: 'center' }}>
+          Comprovante nº (NSR) <strong style={{ color: '#e2e8f0', fontFamily: 'monospace' }}>{nsrFeito}</strong> · o comprovante fica no app de cada um.
+        </div>
+      )}
       {fase === 'revogado' && (
         <button onClick={irParaLogin} style={{ marginTop: '16px', padding: '12px 22px', borderRadius: '12px', border: 'none', background: '#8B5CF6', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Ir para o login</button>
       )}

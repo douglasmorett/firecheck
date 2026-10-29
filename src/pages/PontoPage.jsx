@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MapPin, Camera, Clock, CheckCircle, AlertTriangle, LogOut, Flame, Navigation, Smartphone, ArrowLeft, RefreshCw, X, Calendar, ShieldAlert } from 'lucide-react';
+import { MapPin, Camera, Clock, CheckCircle, AlertTriangle, LogOut, Flame, Navigation, Smartphone, ArrowLeft, RefreshCw, X, Calendar, ShieldAlert, FileText, Download, ScanFace } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import API_URL from '../api';
 import { rotulosDoDia, proximaBatida } from '../utils/pontoBatidas';
+import { baixarArquivoDoPonto, periodoDoMes } from '../utils/pontoArquivos';
 import BotaoTutorial from '../components/tutoriais/BotaoTutorial';
 
 const getAuthHeaders = () => ({
@@ -36,9 +38,16 @@ function compressSelfie(canvas) {
   return tempCanvas.toDataURL('image/jpeg', quality);
 }
 
+// O app instalado e o navegador são coletores diferentes no AFD (Portaria 671):
+// o servidor lê `nativo` para gravar 01 (aplicativo) ou 02 (navegador).
+function ehAppNativo() {
+  try { return Capacitor.isNativePlatform(); } catch { return false; }
+}
+
 // Retorna informações do dispositivo
 function getDeviceInfo() {
   return {
+    nativo: ehAppNativo(),
     userAgent: navigator.userAgent,
     platform: navigator.platform || 'unknown',
     language: navigator.language || 'pt-BR',
@@ -46,6 +55,12 @@ function getDeviceInfo() {
     screenHeight: window.screen.height,
     timestamp: new Date().toISOString(),
   };
+}
+
+// "2026-10-28T08:03:12" → "28/10/2026 08:03", lido do texto (o banco já guarda a hora da loja).
+function quandoDoRegistro(ts) {
+  const m = String(ts || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : null;
 }
 
 export default function PontoPage() {
@@ -86,6 +101,20 @@ export default function PontoPage() {
   const [toast, setToast] = useState(null);
   const [apiError, setApiError] = useState(null);
   const [pontoAllowed, setPontoAllowed] = useState(false);
+  // Aviso amarelo no topo (ponto que acabou de ser batido, arquivo que não baixou).
+  const [aviso, setAviso] = useState(null);
+
+  // Aceite do PRÓPRIO funcionário para o rosto no ponto da loja (LGPD): o gestor
+  // cadastra, mas quem concorda (ou manda apagar) é o dono do rosto.
+  const [rosto, setRosto] = useState(null);
+  const [respondendoRosto, setRespondendoRosto] = useState(false);
+  const [confirmarRecusa, setConfirmarRecusa] = useState(false);
+
+  // Comprovante da batida que acabou de sair (Portaria 671, art. 79) e os dos
+  // últimos 31 dias, para o funcionário baixar quando quiser.
+  const [comprovante, setComprovante] = useState(null);
+  const [comprovantes, setComprovantes] = useState([]);
+  const [baixando, setBaixando] = useState(null);
 
   // Estado de impersonação
   const [isImpersonating] = useState(() => Boolean(localStorage.getItem('firecheck_admin_backup')));
@@ -210,6 +239,7 @@ export default function PontoPage() {
         setTodayRecords(data.records);
         setComAlmoco(!!data.comAlmoco);
         if (data.modo) setModo(data.modo);
+        setRosto(data.rosto || null);
       }
     } catch (err) {
       console.error('Erro ao buscar registros:', err);
@@ -237,10 +267,68 @@ export default function PontoPage() {
     }
   }, [user]);
 
+  const fetchComprovantes = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await fetch(`${API_URL}/api/ponto/comprovantes`, { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      setComprovantes(Array.isArray(data.comprovantes) ? data.comprovantes : []);
+    } catch { /* a lista fica como estava */ }
+  }, [user]);
+
   useEffect(() => {
     fetchTodayRecords();
     fetchMySchedule();
-  }, [fetchTodayRecords, fetchMySchedule]);
+    fetchComprovantes();
+  }, [fetchTodayRecords, fetchMySchedule, fetchComprovantes]);
+
+  const mostrarAviso = (texto) => {
+    setAviso(texto);
+    setTimeout(() => setAviso(null), 7000);
+  };
+
+  // Comprovante, espelho: a rota pede o token, então baixa por fetch + blob.
+  const baixar = async (chave, caminho, nome) => {
+    setBaixando(chave);
+    try {
+      await baixarArquivoDoPonto(caminho, nome);
+    } catch (e) {
+      mostrarAviso(e.message);
+    } finally {
+      setBaixando(null);
+    }
+  };
+
+  // Completa o comprovante da tela com o que o servidor guarda (empresa, hora oficial).
+  const carregarComprovante = async (id, rotulo) => {
+    if (!id) return;
+    try {
+      const res = await fetch(`${API_URL}/api/ponto/comprovante?id=${id}&formato=json`, { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const c = await res.json();
+      setComprovante(atual => (atual && atual.id === id ? { ...atual, ...c, rotulo } : atual));
+    } catch { /* fica o que veio da batida */ }
+  };
+
+  const responderRosto = async (aceito) => {
+    setRespondendoRosto(true);
+    try {
+      const res = await fetch(`${API_URL}/api/ponto/consentimento-rosto`, {
+        method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ aceito }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { mostrarAviso(data.error || 'Não deu para salvar a sua resposta. Tente de novo.'); return; }
+      setConfirmarRecusa(false);
+      setToast(aceito ? 'Obrigado! Você já pode bater o ponto no tablet da loja.' : 'Pronto: o seu rosto foi apagado. Bata o ponto por aqui.');
+      setTimeout(() => setToast(null), 4000);
+      await fetchTodayRecords();
+    } catch {
+      mostrarAviso('Erro de conexão. Verifique sua internet e tente novamente.');
+    } finally {
+      setRespondendoRosto(false);
+    }
+  };
 
   // ─── Câmera ───
   const startCamera = async () => {
@@ -424,17 +512,37 @@ export default function PontoPage() {
           deviceInfo: getDeviceInfo(),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        // Trava de 60 s do servidor: dois toques não viram duas batidas.
+        mostrarAviso(`${data.error || 'Seu ponto acabou de ser registrado.'} Confira em "Registros de hoje"; para bater de novo, espere um minuto.`);
+        setSelfieData(null);
+        await fetchTodayRecords();
+        return;
+      }
       if (!res.ok) {
         setApiError(data.error || data.message || 'Erro ao registrar ponto.');
         setSubmitting(false);
         return;
       }
-      // Sucesso
-      setToast(`✅ ${nomeDaBatida(type)} registrada com sucesso!`);
+      // Sucesso. O tipo gravado é o do servidor (pela sequência); se ele
+      // discordou da tela, o nome volta a ser só Entrada/Saída.
+      const rec = data.record || {};
+      const tipoGravado = rec.type || type;
+      const nome = tipoGravado === proxima.tipo ? proxima.rotulo : (tipoGravado === 'entrada' ? 'Entrada' : 'Saída');
+      setToast(`✅ ${nome} registrada com sucesso!`);
       setSelfieData(null);
       setTimeout(() => setToast(null), 4000);
-      await fetchTodayRecords();
+      setComprovante({
+        id: rec.id,
+        nsr: rec.nsr ? String(rec.nsr).padStart(9, '0') : null,
+        hash: rec.hash || null,
+        tipo: tipoGravado === 'entrada' ? 'Entrada' : 'Saída',
+        rotulo: nome,
+        quando: quandoDoRegistro(rec.timestamp),
+        empregador: null,
+      });
+      await Promise.all([fetchTodayRecords(), fetchComprovantes(), carregarComprovante(rec.id, nome)]);
     } catch (err) {
       console.error('Erro ao registrar ponto:', err);
       setApiError('Erro de conexão. Verifique sua internet e tente novamente.');
@@ -484,11 +592,22 @@ export default function PontoPage() {
   };
 
   const canRegister = latitude && longitude && accuracy <= 200 && selfieData && !submitting && modo !== 'loja';
-  // Quem almoça bate quatro vezes. Os dois botões continuam (para corrigir um
-  // engano ou fechar o turno da madrugada), mas o da próxima batida esperada
-  // leva o nome dela — "Saída almoço", "Volta do almoço" — e o outro fica apagado.
+  // Quem almoça bate quatro vezes. O botão leva o nome da próxima batida
+  // esperada — "Saída almoço", "Volta do almoço" —, mas quem decide se é
+  // entrada ou saída é o servidor, pela sequência (o tipo vai só como dica).
   const proxima = proximaBatida(todayRecords, { comAlmoco });
-  const nomeDaBatida = (tipo) => (tipo === proxima.tipo ? proxima.rotulo : (tipo === 'entrada' ? 'Entrada' : 'Saída'));
+  const corDaProxima = proxima.tipo === 'entrada' ? 'var(--success)' : 'var(--error)';
+  const sombraDaProxima = proxima.tipo === 'entrada' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)';
+  const podeBater = canRegister && !isImpersonating;
+
+  // Espelho de ponto (PDF) do próprio funcionário: mês atual e o anterior.
+  const mesAtual = new Date().toLocaleDateString('en-CA').slice(0, 7);
+  const mesAnterior = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.toLocaleDateString('en-CA').slice(0, 7); })();
+  const nomeDoMes = (mes) => new Date(`${mes}-15T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const baixarEspelho = (mes) => {
+    const { inicio, fim } = periodoDoMes(mes);
+    baixar(`espelho-${mes}`, `/api/ponto/espelho?inicio=${inicio}&fim=${fim}&userId=${encodeURIComponent(user.id)}`, `espelho-de-ponto-${mes}.pdf`);
+  };
   const rotulosDeHoje = rotulosDoDia(todayRecords, { comAlmoco, emAndamento: true });
 
   // ─── Loading ───
@@ -514,6 +633,24 @@ export default function PontoPage() {
           maxWidth: 'calc(100vw - 48px)',
         }}>
           <CheckCircle size={18} /> {toast}
+        </div>
+      )}
+
+      {/* ═══ Aviso no topo (sem alert()) ═══ */}
+      {aviso && (
+        <div role="alert" style={{
+          position: 'fixed', top: toast ? '84px' : '24px', left: '50%', transform: 'translateX(-50%)',
+          backgroundColor: '#f59e0b', color: '#78350f', padding: '14px 18px',
+          borderRadius: '12px', fontSize: '0.9rem', fontWeight: '600',
+          zIndex: 9999, boxShadow: '0 8px 32px rgba(245, 158, 11, 0.4)',
+          display: 'flex', alignItems: 'flex-start', gap: '10px',
+          width: 'max-content', maxWidth: 'calc(100vw - 48px)',
+        }}>
+          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '1px' }} />
+          <span style={{ flex: 1 }}>{aviso}</span>
+          <button onClick={() => setAviso(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#78350f', padding: 0 }}>
+            <X size={16} />
+          </button>
         </div>
       )}
 
@@ -669,6 +806,67 @@ export default function PontoPage() {
           </div>
         );
       })()}
+
+      {/* ═══ Aceite do rosto (LGPD) ═══ */}
+      {/* O gestor cadastrou o rosto para o tablet da loja; a autorização é
+          do próprio funcionário. Não concordou: o rosto é apagado na hora. */}
+      {rosto?.cadastrado && !rosto.aceito && (
+        <div data-testid="aceite-rosto" style={{
+          backgroundColor: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.35)',
+          borderRadius: '14px', padding: '18px', marginBottom: '20px',
+        }}>
+          <h4 style={{ margin: '0 0 8px 0', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '8px', color: '#8B5CF6' }}>
+            <ScanFace size={18} /> Seu rosto no ponto da loja
+          </h4>
+          <p style={{ margin: '0 0 10px 0', fontSize: '0.85rem', color: 'var(--text-main)', lineHeight: 1.45 }}>
+            Seu gestor cadastrou o seu rosto para você bater o ponto no tablet da loja.
+            Pela lei de proteção de dados (LGPD), quem autoriza é você. Leia e responda:
+          </p>
+          <div style={{
+            backgroundColor: 'var(--bg-color)', borderRadius: '10px', padding: '12px',
+            fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.5,
+            whiteSpace: 'pre-wrap', maxHeight: '180px', overflowY: 'auto', marginBottom: '14px',
+          }}>
+            {rosto.texto || 'Autorizo o uso da imagem do meu rosto apenas para registrar o meu ponto no aparelho da loja.'}
+          </div>
+          {confirmarRecusa ? (
+            <>
+              <p style={{ margin: '0 0 10px 0', fontSize: '0.85rem', color: 'var(--error)', fontWeight: 600 }}>
+                Tem certeza? O seu rosto será apagado e você passa a bater o ponto por aqui, pelo celular.
+              </p>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button onClick={() => responderRosto(false)} disabled={respondendoRosto} style={{
+                  flex: 1, minWidth: '160px', padding: '12px', borderRadius: '10px', border: 'none',
+                  backgroundColor: 'var(--error)', color: '#fff', fontWeight: 700, cursor: 'pointer',
+                }}>
+                  {respondendoRosto ? 'Apagando…' : 'Sim, apagar meu rosto'}
+                </button>
+                <button onClick={() => setConfirmarRecusa(false)} disabled={respondendoRosto} style={{
+                  flex: 1, minWidth: '120px', padding: '12px', borderRadius: '10px',
+                  border: '1px solid var(--border-color)', background: 'none', color: 'var(--text-main)', cursor: 'pointer',
+                }}>
+                  Voltar
+                </button>
+              </div>
+            </>
+          ) : (
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button onClick={() => responderRosto(true)} disabled={respondendoRosto} style={{
+                flex: 1, minWidth: '140px', padding: '12px', borderRadius: '10px', border: 'none',
+                backgroundColor: 'var(--success)', color: '#fff', fontWeight: 700, cursor: 'pointer',
+              }}>
+                {respondendoRosto ? 'Salvando…' : 'Concordo'}
+              </button>
+              <button onClick={() => setConfirmarRecusa(true)} disabled={respondendoRosto} style={{
+                flex: 1, minWidth: '200px', padding: '12px', borderRadius: '10px',
+                border: '1px solid var(--error)', background: 'none', color: 'var(--error)', fontWeight: 600, cursor: 'pointer',
+              }}>
+                Não concordo (apagar meu rosto)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ═══ Erro da API ═══ */}
       {apiError && (
@@ -964,46 +1162,26 @@ export default function PontoPage() {
         </div>
       )}
 
-      {/* ═══ Botões de Registro ═══ */}
-      <div style={{
-        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px',
-        marginBottom: '24px',
-      }}>
-        {/* Botão Entrada */}
+      {/* ═══ Botão de Registro ═══ */}
+      {/* Um botão só. Com dois, dava para bater duas entradas seguidas; agora o
+          servidor segue a sequência do dia e o botão mostra qual é a próxima. */}
+      <div style={{ marginBottom: '24px' }}>
         <button
-          onClick={() => { if(!isImpersonating) handleRegistrar('entrada'); }}
-          disabled={!canRegister || isImpersonating}
+          data-testid="bater-ponto"
+          onClick={() => { if(!isImpersonating) handleRegistrar(proxima.tipo); }}
+          disabled={!podeBater}
           style={{
-            backgroundColor: (canRegister && !isImpersonating) ? 'var(--success)' : 'rgba(16, 185, 129, 0.3)',
+            width: '100%', backgroundColor: corDaProxima,
             color: '#fff', border: 'none', borderRadius: '14px',
-            padding: '22px 16px', cursor: (canRegister && !isImpersonating) ? 'pointer' : 'not-allowed',
-            fontSize: '1rem', fontWeight: '700', display: 'flex',
+            padding: '24px 16px', cursor: podeBater ? 'pointer' : 'not-allowed',
+            fontSize: '1.1rem', fontWeight: '700', display: 'flex',
             flexDirection: 'column', alignItems: 'center', gap: '8px',
-            boxShadow: (canRegister && !isImpersonating) ? '0 6px 24px rgba(16, 185, 129, 0.3)' : 'none',
-            transition: 'all 0.2s ease', opacity: (canRegister && !isImpersonating) ? (proxima.tipo === 'entrada' ? 1 : 0.55) : 0.6,
+            boxShadow: podeBater ? `0 6px 24px ${sombraDaProxima}` : 'none',
+            transition: 'all 0.2s ease', opacity: podeBater ? 1 : 0.45,
           }}
         >
-          <Clock size={28} />
-          Registrar {nomeDaBatida('entrada')}
-          {isImpersonating && <span style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>🔒 Simulação</span>}
-        </button>
-
-        {/* Botão Saída */}
-        <button
-          onClick={() => { if(!isImpersonating) handleRegistrar('saida'); }}
-          disabled={!canRegister || isImpersonating}
-          style={{
-            backgroundColor: (canRegister && !isImpersonating) ? 'var(--error)' : 'rgba(239, 68, 68, 0.3)',
-            color: '#fff', border: 'none', borderRadius: '14px',
-            padding: '22px 16px', cursor: (canRegister && !isImpersonating) ? 'pointer' : 'not-allowed',
-            fontSize: '1rem', fontWeight: '700', display: 'flex',
-            flexDirection: 'column', alignItems: 'center', gap: '8px',
-            boxShadow: (canRegister && !isImpersonating) ? '0 6px 24px rgba(239, 68, 68, 0.3)' : 'none',
-            transition: 'all 0.2s ease', opacity: (canRegister && !isImpersonating) ? (proxima.tipo === 'saida' ? 1 : 0.55) : 0.6,
-          }}
-        >
-          <LogOut size={28} />
-          Registrar {nomeDaBatida('saida')}
+          {proxima.tipo === 'entrada' ? <Clock size={28} /> : <LogOut size={28} />}
+          Registrar {proxima.rotulo}
           {isImpersonating && <span style={{ fontSize: '0.75rem', fontWeight: 'normal' }}>🔒 Simulação</span>}
         </button>
       </div>
@@ -1057,6 +1235,52 @@ export default function PontoPage() {
           <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             Registrando ponto...
           </p>
+        </div>
+      )}
+
+      {/* ═══ Comprovante da batida (Portaria 671, art. 79) ═══ */}
+      {comprovante && (
+        <div data-testid="comprovante-na-hora" style={{
+          backgroundColor: 'var(--bg-card)', borderRadius: '14px', padding: '20px',
+          marginBottom: '24px', border: '2px solid var(--success)',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '12px' }}>
+            <h4 style={{ margin: 0, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--success)' }}>
+              <FileText size={18} /> Comprovante de registro de ponto
+            </h4>
+            <button onClick={() => setComprovante(null)} title="Fechar" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 0 }}>
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 14px', fontSize: '0.85rem' }}>
+            <span style={{ color: 'var(--text-muted)' }}>NSR</span>
+            <strong style={{ fontFamily: 'monospace' }}>{comprovante.nsr || '—'}</strong>
+            <span style={{ color: 'var(--text-muted)' }}>Data e hora</span>
+            <strong>{comprovante.quando || '—'}</strong>
+            <span style={{ color: 'var(--text-muted)' }}>Tipo</span>
+            <strong>{comprovante.tipo}{comprovante.rotulo && comprovante.rotulo !== comprovante.tipo ? ` (${comprovante.rotulo})` : ''}</strong>
+            <span style={{ color: 'var(--text-muted)' }}>Empresa</span>
+            <strong>{comprovante.empregador?.nome || user.store_name || user.store}</strong>
+            <span style={{ color: 'var(--text-muted)' }}>Código</span>
+            <span style={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{comprovante.hash ? `${comprovante.hash.slice(0, 16)}…` : '—'}</span>
+          </div>
+          <p style={{ margin: '12px 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            Este é o seu comprovante. Ele também fica guardado em "Meus comprovantes", aqui embaixo.
+          </p>
+          {comprovante.nsr && (
+            <button
+              onClick={() => baixar(`comp-${comprovante.id}`, `/api/ponto/comprovante?id=${comprovante.id}`, `comprovante-${comprovante.nsr}.pdf`)}
+              disabled={baixando === `comp-${comprovante.id}`}
+              style={{
+                marginTop: '12px', width: '100%', padding: '12px', borderRadius: '10px',
+                border: '1px solid var(--success)', backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                color: 'var(--success)', fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+              }}
+            >
+              <Download size={16} /> {baixando === `comp-${comprovante.id}` ? 'Baixando…' : 'Baixar comprovante (PDF)'}
+            </button>
+          )}
         </div>
       )}
 
@@ -1146,6 +1370,103 @@ export default function PontoPage() {
             ))}
           </div>
         )}
+      </div>
+
+      {/* ═══ Meus comprovantes (últimos 31 dias) ═══ */}
+      <div style={{
+        backgroundColor: 'var(--bg-card)', borderRadius: '14px', padding: '20px',
+        border: '1px solid var(--border-color)', marginTop: '20px',
+      }}>
+        <h4 style={{
+          margin: '0 0 6px 0', fontSize: '0.8rem', color: 'var(--text-muted)',
+          textTransform: 'uppercase', letterSpacing: '1px',
+          display: 'flex', alignItems: 'center', gap: '6px',
+        }}>
+          <FileText size={14} /> Meus comprovantes
+        </h4>
+        <p style={{ margin: '0 0 14px 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+          Cada batida gera um comprovante. Aqui ficam os dos últimos 31 dias.
+        </p>
+        {comprovantes.length === 0 ? (
+          <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', padding: '12px' }}>
+            Nenhum comprovante ainda.
+          </p>
+        ) : (
+          <div data-testid="meus-comprovantes" style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '360px', overflowY: 'auto' }}>
+            {comprovantes.map((c) => {
+              const nsr = String(c.nsr).padStart(9, '0');
+              return (
+                <div key={c.id} style={{
+                  display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px',
+                  backgroundColor: 'var(--bg-color)', borderRadius: '10px',
+                  opacity: c.desconsiderada ? 0.65 : 1,
+                }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ margin: 0, fontSize: '0.85rem', fontWeight: 600, textDecoration: c.desconsiderada ? 'line-through' : 'none' }}>
+                      {c.type === 'entrada' ? 'Entrada' : 'Saída'} · {c.quando}
+                    </p>
+                    <p style={{ margin: '2px 0 0 0', fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                      NSR {nsr}
+                    </p>
+                    {/* O empregador tirou esta batida da conta (com motivo); o comprovante continua valendo como prova. */}
+                    {c.desconsiderada && (
+                      <p style={{ margin: '2px 0 0 0', fontSize: '0.72rem', color: 'var(--error)', fontWeight: 600 }}>
+                        Desconsiderada pelo empregador
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => baixar(`comp-${c.id}`, `/api/ponto/comprovante?id=${c.id}`, `comprovante-${nsr}.pdf`)}
+                    disabled={baixando === `comp-${c.id}`}
+                    title="Baixar comprovante (PDF)"
+                    style={{
+                      background: 'none', border: '1px solid var(--border-color)', borderRadius: '8px',
+                      padding: '8px 10px', cursor: 'pointer', color: 'var(--text-main)', fontSize: '0.75rem',
+                      display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0,
+                    }}
+                  >
+                    <Download size={14} /> {baixando === `comp-${c.id}` ? '…' : 'PDF'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ═══ Espelho de ponto (art. 84) ═══ */}
+      <div style={{
+        backgroundColor: 'var(--bg-card)', borderRadius: '14px', padding: '20px',
+        border: '1px solid var(--border-color)', marginTop: '20px',
+      }}>
+        <h4 style={{
+          margin: '0 0 6px 0', fontSize: '0.8rem', color: 'var(--text-muted)',
+          textTransform: 'uppercase', letterSpacing: '1px',
+          display: 'flex', alignItems: 'center', gap: '6px',
+        }}>
+          <Calendar size={14} /> Meu espelho de ponto
+        </h4>
+        <p style={{ margin: '0 0 14px 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+          Todas as suas batidas do mês, as correções feitas pelo gestor e o total de horas.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {[mesAtual, mesAnterior].map((mes) => (
+            <button
+              key={mes}
+              onClick={() => baixarEspelho(mes)}
+              disabled={baixando === `espelho-${mes}`}
+              style={{
+                width: '100%', padding: '12px', borderRadius: '10px',
+                border: '1px solid var(--border-color)', background: 'var(--bg-color)',
+                color: 'var(--text-main)', fontWeight: 600, cursor: 'pointer', fontSize: '0.85rem',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+              }}
+            >
+              <Download size={16} />
+              {baixando === `espelho-${mes}` ? 'Baixando…' : `Baixar espelho de ponto (PDF) · ${nomeDoMes(mes)}`}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* ═══ Footer ═══ */}

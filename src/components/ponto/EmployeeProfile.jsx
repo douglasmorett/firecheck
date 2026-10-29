@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, UserCircle, MapPin, Calendar as CalendarIcon, Clock, CheckCircle, AlertTriangle, Filter, CalendarDays, List, Plus, X, Camera, MoreVertical, Building2, ShieldAlert, Edit2, Trash2, Repeat, Scale, CalendarCheck } from 'lucide-react';
+import { ArrowLeft, UserCircle, MapPin, Calendar as CalendarIcon, Clock, CheckCircle, AlertTriangle, Filter, CalendarDays, List, Plus, X, Camera, MoreVertical, Building2, ShieldAlert, Edit2, Ban, Repeat, Scale, CalendarCheck, Download, History, ChevronDown, ChevronUp } from 'lucide-react';
 import API_URL from '../../api';
 import AbonoForm from './AbonoForm';
 import RostoDoFuncionario from './RostoDoFuncionario';
+import IdentificacaoDoFuncionario from './IdentificacaoDoFuncionario';
 import { rotulosDoDia, minutosTrabalhados, formatarMinutos } from '../../utils/pontoBatidas';
+import { baixarArquivoDoPonto, periodoDoMes } from '../../utils/pontoArquivos';
 
 const cabecalhos = (json) => ({
   ...(json ? { 'Content-Type': 'application/json' } : {}),
@@ -11,6 +13,88 @@ const cabecalhos = (json) => ({
 });
 const dataBR = (d) => (d ? d.split('-').reverse().join('/') : '');
 const comSinal = (min) => (min > 0 ? '+' : '') + formatarMinutos(min);
+// Instante com fuso (desconsiderada_em, em da trilha) → "28/10/2026 14:05".
+const dataHoraBR = (v) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const nomeDoTipo = (tipo) => (tipo === 'entrada' ? 'Entrada' : 'Saída');
+
+// ── Histórico de correções (trilha do tratamento) ──
+// Quem desconsiderou, incluiu ou corrigiu uma batida, quando e por quê. Fica
+// recolhido: é consulta (e prova para a fiscalização), não o dia a dia.
+const ACOES_DA_TRILHA = { desconsiderar: ['Desconsiderada', '#EF4444'], incluir: ['Incluída', '#3B82F6'], corrigir: ['Corrigida', '#F59E0B'] };
+const lerJson = (v) => { if (!v) return null; if (typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
+const descreverMarcacao = (m) => {
+  if (!m) return '';
+  const t = String(m.timestamp || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  return `${nomeDoTipo(m.type)}${t ? ` ${t[3]}/${t[2]} ${t[4]}` : ''}${m.nsr ? ` · NSR ${m.nsr}` : ''}`;
+};
+
+function HistoricoDeCorrecoes({ userId, versao }) {
+  const [aberto, setAberto] = useState(false);
+  const [lista, setLista] = useState(null);
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    if (!aberto) return undefined;
+    let vivo = true;
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/ponto/tratamentos?userId=${userId}`, { headers: cabecalhos() });
+        const d = await res.json().catch(() => ({}));
+        if (!vivo) return;
+        if (!res.ok) { setErro(d.error || 'Não deu para carregar o histórico.'); return; }
+        setErro('');
+        setLista(d.tratamentos || []);
+      } catch {
+        if (vivo) setErro('Erro de conexão.');
+      }
+    })();
+    return () => { vivo = false; };
+  }, [aberto, userId, versao]);
+
+  return (
+    <div className="card" data-testid="historico-correcoes" style={{ padding: '0', borderRadius: '20px', overflow: 'hidden' }}>
+      <button onClick={() => setAberto(!aberto)} style={{ width: '100%', background: 'none', border: 'none', cursor: 'pointer', padding: '20px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-main)' }}>
+        <span style={{ fontSize: '1.05rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <History size={20} color="var(--primary)" /> Histórico de correções
+        </span>
+        {aberto ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+      </button>
+      {aberto && (
+        <div style={{ padding: '0 24px 24px 24px' }}>
+          <p style={{ margin: '0 0 14px 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Toda correção fica registrada aqui: nenhuma batida é apagada ou trocada por cima.
+          </p>
+          {erro && <p style={{ color: 'var(--error)', margin: 0 }}>{erro}</p>}
+          {!erro && lista === null && <p style={{ color: 'var(--text-muted)', margin: 0 }}>Carregando…</p>}
+          {lista && lista.length === 0 && <p style={{ color: 'var(--text-muted)', margin: 0 }}>Nenhuma correção feita até agora.</p>}
+          {lista && lista.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {lista.map(t => {
+                const [nome, cor] = ACOES_DA_TRILHA[t.acao] || [t.acao, 'var(--text-muted)'];
+                const antes = lerJson(t.antes);
+                const depois = lerJson(t.depois);
+                return (
+                  <div key={t.id} style={{ padding: '12px 14px', border: '1px solid var(--border-color)', borderLeft: `4px solid ${cor}`, borderRadius: '12px', fontSize: '0.88rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                      <strong style={{ color: cor }}>{nome}</strong>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{dataHoraBR(t.em)}{t.por ? ` · ${t.por}` : ''}</span>
+                    </div>
+                    {antes && <div style={{ marginTop: '4px', color: 'var(--text-muted)' }}>Batida: {descreverMarcacao(antes)}</div>}
+                    {depois && <div style={{ marginTop: '4px', color: 'var(--text-muted)' }}>{t.acao === 'corrigir' ? 'Ficou: ' : 'Batida: '}{descreverMarcacao(depois)}</div>}
+                    {t.motivo && <div style={{ marginTop: '4px' }}>Motivo: {t.motivo}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Janela por cima da ficha. .modal-overlay não tem CSS no app: o estilo vai aqui.
 function Janela({ titulo, onFechar, children }) {
@@ -175,6 +259,14 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
   const [salvandoBatida, setSalvandoBatida] = useState(false);
   const [erroBatida, setErroBatida] = useState('');
   const [abonoDia, setAbonoDia] = useState(null);
+  // Desconsiderar ou virar o tipo de uma batida pede o motivo (Portaria 671):
+  // { acao: 'desconsiderar' | 'virar', rec, nome, hora, motivo, erro, salvando }.
+  const [motivoPedido, setMotivoPedido] = useState(null);
+  // Aviso no topo da ficha (sem alert()) e o que está baixando agora.
+  const [aviso, setAviso] = useState('');
+  const [baixando, setBaixando] = useState(null);
+  // Muda a cada correção: o histórico de correções relê a trilha.
+  const [versaoTrilha, setVersaoTrilha] = useState(0);
 
   const carregarSaldo = useCallback(async () => {
     const [a, m] = filterMonth.split('-').map(Number);
@@ -191,7 +283,34 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
 
   useEffect(() => { carregarSaldo(); }, [carregarSaldo, pontoRecords.length]);
 
-  const depoisDeAlterar = () => { onUpdateEmployee(); carregarSaldo(); };
+  const depoisDeAlterar = () => { onUpdateEmployee(); carregarSaldo(); setVersaoTrilha(v => v + 1); };
+
+  const mostrarAviso = (texto) => {
+    setAviso(texto);
+    setTimeout(() => setAviso(''), 7000);
+  };
+
+  // Comprovante e espelho exigem o token: baixam por fetch + blob.
+  const baixar = async (chave, caminho, nome) => {
+    setBaixando(chave);
+    try {
+      await baixarArquivoDoPonto(caminho, nome);
+    } catch (e) {
+      mostrarAviso(e.message);
+    } finally {
+      setBaixando(null);
+    }
+  };
+
+  const baixarComprovante = (rec) => {
+    const nsr = String(rec.nsr).padStart(9, '0');
+    baixar(`comp-${rec.id}`, `/api/ponto/comprovante?id=${rec.id}`, `comprovante-${nsr}.pdf`);
+  };
+
+  const baixarEspelho = () => {
+    const { inicio, fim } = periodoDoMes(filterMonth, hojeLoja);
+    baixar('espelho', `/api/ponto/espelho?inicio=${inicio}&fim=${fim}&userId=${employee.id}`, `espelho-de-ponto-${filterMonth}.pdf`);
+  };
 
   const abrirNovaBatida = () => {
     setErroBatida('');
@@ -207,6 +326,9 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
   const salvarBatida = async () => {
     const b = batidaEmEdicao;
     if (!b.date || !b.time) { setErroBatida('Informe a data e a hora.'); return; }
+    // O servidor recusa sem motivo: ele vai para o espelho e para o AEJ.
+    const motivo = String(b.notes || '').trim();
+    if (motivo.length < 3) { setErroBatida('Escreva o motivo (ex.: "esqueceu de bater a saída"). Ele fica registrado no espelho.'); return; }
     setSalvandoBatida(true);
     setErroBatida('');
     // Hora de parede da loja, sem fuso — é como o ponto grava.
@@ -215,11 +337,11 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
       const res = b.modo === 'nova'
         ? await fetch(`${API_URL}/api/ponto/manual`, {
             method: 'POST', headers: cabecalhos(true),
-            body: JSON.stringify({ userId: employee.id, userName: employee.name, store: userProfile.store, type: b.type, timestamp, notes: b.notes || 'Batida lançada pelo gestor' })
+            body: JSON.stringify({ userId: employee.id, userName: employee.name, store: userProfile.store, type: b.type, timestamp, notes: motivo })
           })
         : await fetch(`${API_URL}/api/ponto/record`, {
             method: 'PUT', headers: cabecalhos(true),
-            body: JSON.stringify({ id: b.id, type: b.type, timestamp, notes: b.notes || 'Corrigida pelo gestor' })
+            body: JSON.stringify({ id: b.id, type: b.type, timestamp, notes: motivo })
           });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setErroBatida(d.error || 'Não foi possível salvar.'); setSalvandoBatida(false); return; }
@@ -231,29 +353,38 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
     setSalvandoBatida(false);
   };
 
-  const trocarTipo = async (rec) => {
-    const novo = rec.type === 'entrada' ? 'saida' : 'entrada';
-    const res = await fetch(`${API_URL}/api/ponto/record`, {
-      method: 'PUT', headers: cabecalhos(true),
-      body: JSON.stringify({ id: rec.id, type: novo, notes: `Tipo corrigido pelo gestor (era ${rec.type === 'entrada' ? 'entrada' : 'saída'})` })
-    });
-    if (res.ok) depoisDeAlterar();
-    else alert((await res.json().catch(() => ({}))).error || 'Não foi possível corrigir a batida.');
+  // Nada se apaga nem se sobrescreve (Portaria 671, art. 74): "Excluir" virou
+  // "Desconsiderar" e trocar o tipo guarda a original. As duas pedem o motivo.
+  const pedirMotivo = (acao, rec, nome, hora) => setMotivoPedido({ acao, rec, nome, hora, motivo: '', erro: '', salvando: false });
+
+  const confirmarMotivo = async () => {
+    const p = motivoPedido;
+    const motivo = p.motivo.trim();
+    if (motivo.length < 3) { setMotivoPedido({ ...p, erro: 'Escreva o motivo. Ele fica registrado no espelho e no arquivo da fiscalização.' }); return; }
+    setMotivoPedido({ ...p, salvando: true, erro: '' });
+    try {
+      const res = p.acao === 'desconsiderar'
+        ? await fetch(`${API_URL}/api/ponto/record?id=${p.rec.id}&motivo=${encodeURIComponent(motivo)}`, { method: 'DELETE', headers: cabecalhos() })
+        : await fetch(`${API_URL}/api/ponto/record`, {
+            method: 'PUT', headers: cabecalhos(true),
+            body: JSON.stringify({ id: p.rec.id, type: p.rec.type === 'entrada' ? 'saida' : 'entrada', notes: motivo })
+          });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setMotivoPedido({ ...p, salvando: false, erro: d.error || 'Não foi possível salvar.' }); return; }
+      setMotivoPedido(null);
+      depoisDeAlterar();
+    } catch {
+      setMotivoPedido({ ...p, salvando: false, erro: 'Erro de conexão.' });
+    }
   };
 
-  const excluirBatida = async (rec, nome, hora) => {
-    if (!window.confirm(`Excluir a batida "${nome}" das ${hora}? Isso não pode ser desfeito.`)) return;
-    const res = await fetch(`${API_URL}/api/ponto/record?id=${rec.id}`, { method: 'DELETE', headers: cabecalhos() });
-    if (res.ok) depoisDeAlterar();
-    else alert((await res.json().catch(() => ({}))).error || 'Não foi possível excluir a batida.');
-  };
-
-  const filteredRecords = pontoRecords.filter(r => {
-    // O mês sai do texto do timestamp (hora de parede da loja): passar por
-    // new Date() deslocava -3h e a batida da madrugada do dia 1 caía no mês
-    // anterior — o registro sumia dos dois meses do espelho.
-    return String(r.timestamp || '').slice(0, 7) === filterMonth;
-  });
+  // O mês sai do texto do timestamp (hora de parede da loja): passar por
+  // new Date() deslocava -3h e a batida da madrugada do dia 1 caía no mês
+  // anterior — o registro sumia dos dois meses do espelho.
+  const todosDoMes = pontoRecords.filter(r => String(r.timestamp || '').slice(0, 7) === filterMonth);
+  // As contas da tela (dias trabalhados, atrasos, calendário) só usam as
+  // batidas válidas; as desconsideradas aparecem só no extrato, riscadas.
+  const filteredRecords = todosDoMes.filter(r => !r.desconsiderada);
 
   const totalRegistros = filteredRecords.length;
   const workedDaysSet = new Set(filteredRecords.map(r => r.timestamp.split('T')[0]));
@@ -349,7 +480,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
   // cada uma (Entrada, Saída almoço, Volta do almoço, Saída). Dias sem batida
   // entram quando há falta ou abono, para o gestor abonar dali mesmo.
   const registrosPorDia = {};
-  filteredRecords.forEach(r => {
+  todosDoMes.forEach(r => {
     const dia = String(r.timestamp || '').slice(0, 10);
     if (!registrosPorDia[dia]) registrosPorDia[dia] = [];
     registrosPorDia[dia].push(r);
@@ -452,6 +583,13 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
 
   return (
     <div className="animate-fade-up" style={{ paddingBottom: '40px' }}>
+      {/* Aviso no topo (comprovante/espelho que não baixou), sem alert(). */}
+      {aviso && (
+        <div role="alert" style={{ position: 'fixed', top: '20px', left: '50%', transform: 'translateX(-50%)', zIndex: 100001, backgroundColor: '#f59e0b', color: '#78350f', padding: '12px 18px', borderRadius: '12px', fontWeight: 600, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '10px', boxShadow: '0 8px 32px rgba(245, 158, 11, 0.4)', maxWidth: 'calc(100vw - 40px)' }}>
+          <AlertTriangle size={18} style={{ flexShrink: 0 }} /> {aviso}
+          <button onClick={() => setAviso('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#78350f', display: 'flex' }}><X size={16} /></button>
+        </div>
+      )}
       {/* Premium Header */}
       <div style={{ 
         background: 'linear-gradient(135deg, var(--bg-card) 0%, rgba(59, 130, 246, 0.05) 100%)',
@@ -571,6 +709,9 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
 
           {/* Rosto para o ponto da loja (tablet com reconhecimento facial) e como ele bate ponto. */}
           <RostoDoFuncionario employee={employee} />
+
+          {/* CPF, PIS, cargo e admissão: o que a Portaria 671 pede no AFD e no espelho. */}
+          <IdentificacaoDoFuncionario employee={employee} />
         </div>
 
         {/* Main Area: Relatórios e Filtros */}
@@ -667,6 +808,10 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                 <button className="btn-secondary" onClick={() => setAbonoDia(hojeLoja)} style={{ padding: '10px 14px', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <CalendarCheck size={16} /> Lançar atestado/abono
                 </button>
+                {/* Espelho de ponto do período (art. 84), o mesmo PDF que o funcionário baixa. */}
+                <button className="btn-secondary" onClick={baixarEspelho} disabled={baixando === 'espelho'} style={{ padding: '10px 14px', borderRadius: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Download size={16} /> {baixando === 'espelho' ? 'Baixando…' : 'Baixar espelho de ponto (PDF)'}
+                </button>
               </div>
             </div>
 
@@ -686,11 +831,13 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                   ) : (
                     diasDoExtrato.map((dia) => {
                       const registros = registrosPorDia[dia] || [];
+                      // Nome (Entrada, Saída almoço…) e horas saem só das válidas.
+                      const validos = registros.filter(r => !r.desconsiderada);
                       const info = infoDoDia[dia] || null;
                       const emAndamento = dia === hojeLoja;
-                      const rotulos = rotulosDoDia(registros, { comAlmoco, emAndamento });
-                      const trabalhado = info ? info.trabalhado_min : minutosTrabalhados(registros);
-                      const mostraSaldo = info && info.saldo_min !== null && !info.em_andamento && (info.saldo_min !== 0 || registros.length > 0);
+                      const rotulos = rotulosDoDia(validos, { comAlmoco, emAndamento });
+                      const trabalhado = info ? info.trabalhado_min : minutosTrabalhados(validos);
+                      const mostraSaldo = info && info.saldo_min !== null && !info.em_andamento && (info.saldo_min !== 0 || validos.length > 0);
                       const selo = (texto, cor) => (
                         <span style={{ fontSize: '0.8rem', fontWeight: 'bold', padding: '3px 10px', borderRadius: '20px', backgroundColor: `${cor}1A`, color: cor }}>{texto}</span>
                       );
@@ -707,27 +854,29 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                                 <button className="btn-secondary" onClick={() => setAbonoDia(dia)} style={{ padding: '4px 10px', borderRadius: '8px', fontSize: '0.8rem' }}>Abonar</button>
                               )}
                               {info?.incompleto && selo('Batida faltando', '#F59E0B')}
-                              {registros.length > 0 && <span style={{ color: 'var(--text-muted)' }}>Trabalhado: <strong style={{ color: 'var(--text-main)' }}>{formatarMinutos(trabalhado)}</strong></span>}
+                              {validos.length > 0 && <span style={{ color: 'var(--text-muted)' }}>Trabalhado: <strong style={{ color: 'var(--text-main)' }}>{formatarMinutos(trabalhado)}</strong></span>}
                               {mostraSaldo && <strong style={{ color: info.saldo_min < 0 ? '#EF4444' : '#10B981' }}>{comSinal(info.saldo_min)}</strong>}
                             </div>
                           </div>
 
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                            {registros.map((rec, i) => {
+                            {registros.map((rec) => {
+                              const riscada = !!rec.desconsiderada;
+                              const nomeDaBatida = riscada ? nomeDoTipo(rec.type) : rotulos[validos.indexOf(rec)];
                               // A API entrega hora_local já no fuso da loja.
                               // Reconverter com new Date() deslocava o extrato em 3 horas.
                               const horaStr = rec.hora_local
                                 || (String(rec.timestamp || '').match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/)?.[1])
                                 || '--:--';
                               const isEntrada = rec.type === 'entrada';
-                              const cor = isEntrada ? '#10B981' : '#F59E0B';
+                              const cor = riscada ? '#9CA3AF' : isEntrada ? '#10B981' : '#F59E0B';
                               const foto = rec.selfie_url || rec.selfie;
                               const botao = { background: 'var(--bg-main)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem' };
                               return (
-                                <div key={rec.id} style={{
+                                <div key={rec.id} data-testid={riscada ? 'batida-desconsiderada' : 'batida'} style={{
                                   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap',
                                   padding: '14px 16px', border: '1px solid var(--border-color)', borderRadius: '14px',
-                                  backgroundColor: 'var(--bg-card)', position: 'relative', overflow: 'hidden'
+                                  backgroundColor: 'var(--bg-card)', position: 'relative', overflow: 'hidden', opacity: riscada ? 0.72 : 1
                                 }}>
                                   <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '6px', backgroundColor: cor }}></div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingLeft: '8px', minWidth: 0 }}>
@@ -741,16 +890,25 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                                     )}
                                     <div style={{ minWidth: 0 }}>
                                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                        <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '700' }}>{rotulos[i]}</h4>
-                                        <span style={{ fontSize: '0.9rem', backgroundColor: `${cor}1A`, color: cor, padding: '3px 10px', borderRadius: '20px', fontWeight: 'bold' }}>{horaStr}</span>
+                                        <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: '700', textDecoration: riscada ? 'line-through' : 'none' }}>{nomeDaBatida}</h4>
+                                        <span style={{ fontSize: '0.9rem', backgroundColor: `${cor}1A`, color: cor, padding: '3px 10px', borderRadius: '20px', fontWeight: 'bold', textDecoration: riscada ? 'line-through' : 'none' }}>{horaStr}</span>
+                                        {rec.nsr && <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>NSR {String(rec.nsr).padStart(9, '0')}</span>}
                                       </div>
                                       {/* Batida do tablet da loja (reconhecimento facial), não do celular dele. */}
                                       {rec.origem === 'quiosque' && (
                                         <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#8B5CF6', fontWeight: 600 }}>Ponto da loja (rosto)</p>
                                       )}
-                                      {rec.is_manual && (
-                                        <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#F59E0B' }}>
-                                          Ajustada{rec.edited_by ? ` por ${rec.edited_by}` : ''}{rec.notes ? ` · ${rec.notes}` : ''}
+                                      {/* Desconsiderada: fora da conta de horas, mas guardada (com quem e por quê). */}
+                                      {riscada && (
+                                        <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#EF4444', fontWeight: 600 }}>
+                                          Desconsiderada{rec.desconsiderada_por ? ` por ${rec.desconsiderada_por}` : ''}{rec.desconsiderada_em ? ` em ${dataHoraBR(rec.desconsiderada_em)}` : ''}{rec.desconsiderada_motivo ? ` · ${rec.desconsiderada_motivo}` : ''}
+                                        </p>
+                                      )}
+                                      {/* Incluída pelo gestor (AEJ: fonte "I"): não passou pelo relógio, então não tem NSR nem comprovante. */}
+                                      {(rec.fonte === 'I' || rec.is_manual) && (
+                                        <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#3B82F6', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                          <span style={{ fontSize: '0.72rem', fontWeight: 'bold', padding: '1px 8px', borderRadius: '20px', backgroundColor: '#3B82F61A' }}>incluída</span>
+                                          {rec.edited_by ? `por ${rec.edited_by}` : 'pelo gestor'}{(rec.motivo || rec.notes) ? ` · ${rec.motivo || rec.notes}` : ''}
                                         </p>
                                       )}
                                       {rec.address && (
@@ -761,15 +919,27 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                                     </div>
                                   </div>
                                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                                    <button style={botao} title={`Trocar para ${isEntrada ? 'saída' : 'entrada'}`} onClick={() => trocarTipo(rec)}>
-                                      <Repeat size={14} /> Virar {isEntrada ? 'saída' : 'entrada'}
-                                    </button>
-                                    <button style={botao} title="Corrigir horário" onClick={() => abrirEdicao(rec)}>
-                                      <Edit2 size={14} /> Horário
-                                    </button>
-                                    <button style={{ ...botao, background: '#FEF2F2', border: '1px solid #FECACA', color: '#EF4444' }} title="Excluir batida" onClick={() => excluirBatida(rec, rotulos[i], horaStr)}>
-                                      <Trash2 size={14} />
-                                    </button>
+                                    {!riscada && (
+                                      <>
+                                        <button style={botao} title={`Trocar para ${isEntrada ? 'saída' : 'entrada'}`} onClick={() => pedirMotivo('virar', rec, nomeDaBatida, horaStr)}>
+                                          <Repeat size={14} /> Virar {isEntrada ? 'saída' : 'entrada'}
+                                        </button>
+                                        <button style={botao} title="Corrigir horário" onClick={() => abrirEdicao(rec)}>
+                                          <Edit2 size={14} /> Horário
+                                        </button>
+                                      </>
+                                    )}
+                                    {/* Só a batida feita no relógio (com NSR) tem comprovante. */}
+                                    {rec.nsr && (
+                                      <button style={botao} title="Baixar comprovante (PDF)" onClick={() => baixarComprovante(rec)} disabled={baixando === `comp-${rec.id}`}>
+                                        <Download size={14} /> {baixando === `comp-${rec.id}` ? '…' : 'Comprovante'}
+                                      </button>
+                                    )}
+                                    {!riscada && (
+                                      <button style={{ ...botao, background: '#FEF2F2', border: '1px solid #FECACA', color: '#EF4444' }} title="Desconsiderar batida (fica guardada, riscada)" onClick={() => pedirMotivo('desconsiderar', rec, nomeDaBatida, horaStr)}>
+                                        <Ban size={14} /> Desconsiderar
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -784,13 +954,48 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
             </div>
           </div>
 
+          <HistoricoDeCorrecoes userId={employee.id} versao={versaoTrilha} />
         </div>
       </div>
+
+      {/* Desconsiderar ou virar o tipo: pede o motivo, que fica na trilha. */}
+      {motivoPedido && (
+        <Janela titulo={motivoPedido.acao === 'desconsiderar' ? 'Desconsiderar batida' : 'Corrigir o tipo da batida'} onFechar={() => setMotivoPedido(null)}>
+          <p style={{ margin: '0 0 14px 0', fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            {motivoPedido.acao === 'desconsiderar'
+              ? <>A batida <strong>{motivoPedido.nome} das {motivoPedido.hora}</strong> sai da conta de horas, mas não é apagada: ela fica riscada no espelho, com o motivo, como pede a lei.</>
+              : <>A batida <strong>{motivoPedido.nome} das {motivoPedido.hora}</strong> vira <strong>{motivoPedido.rec.type === 'entrada' ? 'saída' : 'entrada'}</strong>. A original fica guardada (riscada) e a correção entra como batida incluída pelo gestor.</>}
+          </p>
+          {motivoPedido.erro && <div style={{ color: 'var(--error)', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '10px 12px', borderRadius: '10px', marginBottom: '14px', fontSize: '0.9rem' }}>{motivoPedido.erro}</div>}
+          <label className="input-label">Motivo (obrigatório)</label>
+          <textarea
+            className="input-field"
+            data-testid="motivo-da-correcao"
+            rows={3}
+            autoFocus
+            placeholder={motivoPedido.acao === 'desconsiderar' ? 'Ex.: bateu duas vezes sem querer' : 'Ex.: bateu entrada no lugar da saída'}
+            value={motivoPedido.motivo}
+            onChange={e => setMotivoPedido({ ...motivoPedido, motivo: e.target.value, erro: '' })}
+            style={{ resize: 'vertical' }}
+          />
+          <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }}>
+            <button type="button" className="btn-secondary" style={{ flex: 1, padding: '12px' }} onClick={() => setMotivoPedido(null)}>Cancelar</button>
+            <button type="button" className="btn-primary" style={{ flex: 1, padding: '12px', ...(motivoPedido.acao === 'desconsiderar' ? { background: '#EF4444' } : {}) }} onClick={confirmarMotivo} disabled={motivoPedido.salvando}>
+              {motivoPedido.salvando ? 'Salvando...' : motivoPedido.acao === 'desconsiderar' ? 'Desconsiderar' : 'Corrigir'}
+            </button>
+          </div>
+        </Janela>
+      )}
 
       {/* Corrigir ou lançar batida (gestor) */}
       {batidaEmEdicao && (
         <Janela titulo={batidaEmEdicao.modo === 'nova' ? 'Adicionar batida esquecida' : 'Corrigir batida'} onFechar={() => setBatidaEmEdicao(null)}>
           {erroBatida && <div style={{ color: 'var(--error)', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '10px 12px', borderRadius: '10px', marginBottom: '14px', fontSize: '0.9rem' }}>{erroBatida}</div>}
+          {batidaEmEdicao.modo === 'editar' && (
+            <p style={{ margin: '0 0 14px 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+              A batida original não é apagada: fica guardada (riscada) e a correção entra como batida incluída pelo gestor.
+            </p>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div>
               <label className="input-label">Tipo</label>
@@ -810,7 +1015,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
               </div>
             </div>
             <div>
-              <label className="input-label">Motivo (fica registrado no espelho)</label>
+              <label className="input-label">Motivo (obrigatório — fica registrado no espelho)</label>
               <input type="text" className="input-field" placeholder="Ex.: esqueceu de bater a volta do almoço" value={batidaEmEdicao.notes} onChange={e => setBatidaEmEdicao({ ...batidaEmEdicao, notes: e.target.value })} />
             </div>
             <div style={{ display: 'flex', gap: '12px' }}>

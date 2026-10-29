@@ -59,9 +59,11 @@ export default function PontoModule({ userProfile }) {
     }
   };
 
+  // todas=1: a ficha mostra também as marcações desconsideradas (riscadas, com
+  // o motivo) — a Portaria 671 não deixa apagar, e o gestor precisa ver o que mudou.
   const fetchPontoRecords = async () => {
     try {
-      const res = await fetch(`${API_URL}/api/ponto/records?store=${encodeURIComponent(userProfile.store)}&month=${pontoMonth}`, {
+      const res = await fetch(`${API_URL}/api/ponto/records?store=${encodeURIComponent(userProfile.store)}&month=${pontoMonth}&todas=1`, {
         headers: { 'Authorization': 'Bearer ' + (localStorage.getItem('firecheck_token') || '') }
       });
       if (res.ok) {
