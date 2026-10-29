@@ -2018,8 +2018,10 @@ async function proximaBatidaDoFuncionario(userId, tz) {
 }
 
 // O REP-P e o programa de tratamento (PTRP): o número do INPI e o
-// desenvolvedor vêm do ambiente — enquanto o registro no INPI não sai, o campo
-// segue com zeros e os arquivos já têm o formato oficial.
+// desenvolvedor vêm do ambiente. Sem certificado ICP-Brasil não há REP-P
+// (art. 88) e o Douglas decidiu não comprar o A1 (29/10/2026): sem INPI, o
+// campo segue com zeros, os arquivos têm o formato oficial sem assinatura e o
+// comprovante não se diz REP-P.
 function dadosDoRep() {
   const doc = digitos(process.env.FIRECHECK_DESENVOLVEDOR_DOC || '');
   return {
@@ -8919,7 +8921,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         dataHora: dhDoLeiaute(m.marcado_em, tz),
         quando: new Date(m.marcado_em).toLocaleString('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
         tipo: m.type === 'entrada' ? 'Entrada' : 'Saída',
-        rep: rep.inpi ? `REP-P · registro no INPI nº ${rep.inpi}` : 'REP-P FireCheck (registro no INPI em andamento)',
+        rep: rep.inpi ? `REP-P · registro no INPI nº ${rep.inpi}` : 'Registro eletrônico FireCheck (não é relógio certificado REP-P)',
         coletor: { '01': 'aplicativo', '02': 'navegador', '04': 'ponto da loja (tablet)' }[m.coletor] || 'outro',
         hash: m.hash,
         desconsiderada: !!m.desconsiderada,

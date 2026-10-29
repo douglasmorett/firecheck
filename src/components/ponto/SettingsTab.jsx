@@ -182,7 +182,11 @@ function ArquivosFiscais({ rep }) {
           </button>
         </div>
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-          Relógio de ponto: REP-P FireCheck · {rep?.inpi ? <>registro no INPI nº <strong>{rep.inpi}</strong></> : 'registro no INPI em andamento'}
+          {/* Sem certificado ICP-Brasil não há REP-P (Portaria 671, art. 88): os arquivos seguem o leiaute
+              oficial, mas sem assinatura. Douglas, 29/10/2026: não vamos comprar o certificado A1. */}
+          {rep?.inpi
+            ? <>Relógio de ponto: REP-P FireCheck · registro no INPI nº <strong>{rep.inpi}</strong></>
+            : 'Os arquivos seguem o leiaute oficial, mas o FireCheck não é um relógio certificado (REP-P). Empresa com mais de 20 funcionários precisa de um ponto certificado (CLT, art. 74).'}
         </p>
       </div>
     </div>
