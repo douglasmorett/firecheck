@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
+import { marcacaoTipo7, coletorDaBatida, digitos } from './_ponto-legal.js';
 
 // ── Segurança: Connection string via env var (NUNCA hardcoded) ──
 const pool = new Pool({
@@ -1589,7 +1590,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
             EXTRACT(EPOCH FROM timestamp)::float AS seg
        FROM ponto_records
       WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND timestamp::date BETWEEN $2 AND $3
-        AND ($4::int IS NULL OR user_id = $4)
+        AND ($4::int IS NULL OR user_id = $4) AND desconsiderada IS NOT TRUE
       ORDER BY timestamp ASC`,
     [store, somarDias(inicio, -1), somarDias(ultimoDia, 1), userId || null]
   );
@@ -1609,7 +1610,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
   // começou a testar no meio de outubro e via o mês inteiro como falta.
   const { rows: primeiras } = await pool.query(
     `SELECT user_id, to_char(MIN(timestamp), 'YYYY-MM-DD') AS dia FROM ponto_records
-      WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND ($2::int IS NULL OR user_id = $2) GROUP BY user_id`,
+      WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND ($2::int IS NULL OR user_id = $2) AND desconsiderada IS NOT TRUE GROUP BY user_id`,
     [store, userId || null]
   );
   const comecouEm = Object.fromEntries(primeiras.map(r => [r.user_id, r.dia]));
@@ -1862,19 +1863,145 @@ async function quiosqueDoToken(req) {
  * virou função para o ponto da loja (/api/quiosque/bater) gravar do mesmo
  * jeito — sem isso, quem batesse no tablet não receberia o comprovante.
  */
+// ── NSR por empregador ─────────────────────────────────────────────────────
+// Um contador por loja (o empregador do AFD), travado na transação: duas
+// batidas ao mesmo tempo não pegam o mesmo número nem quebram a corrente do
+// hash. Marcações (tipo 7) e eventos de cadastro (tipos 2 e 5) dividem a
+// mesma sequência, como o AFD exige.
+const chaveDoEmpregador = (store) => String(store || '').trim().toLowerCase();
+
+async function comNsr(store, fn) {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    const chave = chaveDoEmpregador(store);
+    await cliente.query('INSERT INTO ponto_nsr (store) VALUES ($1) ON CONFLICT (store) DO NOTHING', [chave]);
+    const { rows: [seq] } = await cliente.query('SELECT ultimo, ultimo_hash FROM ponto_nsr WHERE store = $1 FOR UPDATE', [chave]);
+    const nsr = Number(seq.ultimo) + 1;
+    const { rows: [relogio] } = await cliente.query('SELECT now() AS agora');
+    const resultado = await fn(cliente, { nsr, hashAnterior: seq.ultimo_hash || '', agora: relogio.agora });
+    await cliente.query('UPDATE ponto_nsr SET ultimo = $2, ultimo_hash = COALESCE($3, ultimo_hash) WHERE store = $1',
+      [chave, nsr, resultado?.hash || null]);
+    await cliente.query('COMMIT');
+    return resultado;
+  } catch (e) {
+    await cliente.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    cliente.release();
+  }
+}
+
+/** Evento do AFD que não é marcação: 2 (empresa) ou 5 (empregado I/A/E). Nunca derruba quem chama. */
+async function registrarEventoDoAfd(store, tipo, dados) {
+  try {
+    await comNsr(store, async (cliente, { nsr }) => {
+      await cliente.query('INSERT INTO ponto_afd_eventos (store, nsr, tipo, dados) VALUES ($1, $2, $3, $4)',
+        [chaveDoEmpregador(store), nsr, tipo, JSON.stringify(dados)]);
+      return null;
+    });
+  } catch (e) {
+    console.error(`[ponto] evento ${tipo} do AFD não gravado:`, e.message);
+  }
+}
+
+// Só as batidas que valem (a desconsiderada fica guardada, mas não conta).
+const VALIDA = 'desconsiderada IS NOT TRUE';
+
+async function fusoDaLoja(store) {
+  if (!store) return 'America/Sao_Paulo';
+  const { rows } = await pool.query(
+    "SELECT timezone FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master') AND timezone IS NOT NULL ORDER BY (role = 'admin') DESC LIMIT 1",
+    [store]
+  );
+  return rows[0]?.timezone || 'America/Sao_Paulo';
+}
+
+// A próxima batida pelo que já foi batido: hoje termina em entrada → saída;
+// nada hoje mas um turno aberto há menos de 16 h (noturno que passou da
+// meia-noite) → saída; senão, entrada. Decidida no servidor para o app e para
+// o tablet: o tipo vindo do botão deixava duas entradas seguidas.
+async function proximaBatidaDoFuncionario(userId, tz) {
+  const hoje = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+  const { rows: deHoje } = await pool.query(
+    `SELECT type FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 AND ${VALIDA} ORDER BY timestamp ASC`,
+    [userId, hoje]
+  );
+  const tipos = deHoje.map(r => r.type);
+  let tipo = tipos.length > 0 && tipos[tipos.length - 1] === 'entrada' ? 'saida' : 'entrada';
+  if (tipos.length === 0) {
+    const { rows: ultima } = await pool.query(
+      `SELECT type, COALESCE(marcado_em, timestamp AT TIME ZONE $2) > now() - INTERVAL '16 hours' AS recente
+         FROM ponto_records WHERE user_id = $1 AND ${VALIDA} ORDER BY timestamp DESC LIMIT 1`,
+      [userId, tz]
+    );
+    if (ultima[0]?.type === 'entrada' && ultima[0].recente) tipo = 'saida';
+  }
+  const jornada = await getEmployeeScheduleForDay(pool, userId, hoje).catch(() => null);
+  return { tipo, rotulo: rotuloDaBatida(tipos, tipo, almocoAgora(jornada, tz)) };
+}
+
+/** Trilha do tratamento: o antes, o depois, o motivo e quem. */
+async function registrarTratamento(cliente, { store, recordId, userId, acao, antes, depois, motivo, por }) {
+  await cliente.query(
+    'INSERT INTO ponto_tratamentos (store, record_id, user_id, acao, antes, depois, motivo, por) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+    [chaveDoEmpregador(store), recordId, userId, acao, antes ? JSON.stringify(antes) : null, depois ? JSON.stringify(depois) : null, motivo, por]
+  );
+}
+
+const CAMPOS_DA_TRILHA = (r) => r && ({ id: r.id, type: r.type, timestamp: r.timestamp, nsr: r.nsr, fonte: r.fonte, motivo: r.motivo, notes: r.notes });
+
+/** Marca a marcação como desconsiderada (AEJ tpMarc "D"), sem apagar nem mexer no horário. */
+async function desconsiderarMarcacao(original, motivo, por) {
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    await cliente.query(
+      'UPDATE ponto_records SET desconsiderada = TRUE, desconsiderada_motivo = $2, desconsiderada_por = $3, desconsiderada_em = now() WHERE id = $1',
+      [original.id, motivo, por]
+    );
+    await registrarTratamento(cliente, { store: original.store, recordId: original.id, userId: original.user_id, acao: 'desconsiderar', antes: CAMPOS_DA_TRILHA(original), depois: null, motivo, por });
+    await cliente.query('COMMIT');
+  } catch (e) {
+    await cliente.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    cliente.release();
+  }
+}
+
+/** Inclui uma marcação pelo gestor (AEJ fonteMarc "I"), com motivo; sem NSR (não passou pelo REP). */
+async function incluirMarcacao({ userId, userName, store, type, timestamp, motivo, por, substitui = null }) {
+  const tz = await fusoDaLoja(store);
+  const { rows: [pessoa] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [userId]);
+  const cliente = await pool.connect();
+  try {
+    await cliente.query('BEGIN');
+    const { rows } = await cliente.query(
+      `INSERT INTO ponto_records (user_id, user_name, store, type, timestamp, marcado_em, gravado_em, is_manual, notes, motivo, edited_by, fonte, cpf, substitui_id)
+       VALUES ($1, $2, $3, $4, $5::timestamp, ($5::timestamp AT TIME ZONE $6), now(), TRUE, $7, $7, $8, 'I', $9, $10) RETURNING *`,
+      [userId, userName, store, type, timestamp, tz, motivo, por, digitos(pessoa?.cpf || '') || null, substitui]
+    );
+    await registrarTratamento(cliente, { store, recordId: rows[0].id, userId, acao: substitui ? 'corrigir' : 'incluir', antes: null, depois: CAMPOS_DA_TRILHA(rows[0]), motivo, por });
+    await cliente.query('COMMIT');
+    return rows[0];
+  } catch (e) {
+    await cliente.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    cliente.release();
+  }
+}
+
 async function registrarBatidaDePonto(res, { userId, userName, store, type, latitude, longitude, accuracy, selfie, address, deviceInfo, origem = 'app', quiosqueId = null, distancia = null }) {
   // Buscar timezone da loja para cálculos de data consistentes
-  let tz = 'America/Sao_Paulo';
-  if (store) {
-    const { rows: admins } = await pool.query("SELECT timezone FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1", [store]);
-    if (admins.length > 0 && admins[0].timezone) tz = admins[0].timezone;
-  }
+  const tz = await fusoDaLoja(store);
   // Calcular data de hoje no timezone da loja
   const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
   // Verificar sequência: a primeira batida do dia precisa ser entrada
   if (type === 'saida') {
     const { rows: entradas } = await pool.query(
-      "SELECT * FROM ponto_records WHERE user_id = $1 AND type = 'entrada' AND timestamp::date = $2",
+      `SELECT 1 FROM ponto_records WHERE user_id = $1 AND type = 'entrada' AND timestamp::date = $2 AND ${VALIDA}`,
       [userId, today]
     );
     if (entradas.length === 0) {
@@ -1883,7 +2010,7 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
       // última batida dele é uma entrada sem saída). Exigir entrada do
       // dia deixava o noturno sem conseguir registrar a saída.
       const { rows: ultima } = await pool.query(
-        "SELECT type FROM ponto_records WHERE user_id = $1 ORDER BY timestamp DESC LIMIT 1",
+        `SELECT type FROM ponto_records WHERE user_id = $1 AND ${VALIDA} ORDER BY timestamp DESC LIMIT 1`,
         [userId]
       );
       const turnoAberto = ultima.length > 0 && ultima[0].type === 'entrada';
@@ -1895,11 +2022,25 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
   if (selfie && selfie.startsWith('data:image')) {
     try { selfieUrl = await uploadImage(selfie, `ponto/${store}`); } catch (e) { console.error('Erro upload selfie ponto:', e); }
   }
-  const { rows } = await pool.query(
-    `INSERT INTO ponto_records (user_id, user_name, store, type, latitude, longitude, accuracy, selfie_url, address, device_info, origem, quiosque_id, rosto_distancia)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-    [userId, userName, store, type, latitude, longitude, accuracy, selfieUrl, address, deviceInfo, origem, quiosqueId, distancia]
-  );
+  // A hora é a do servidor (sincronizado com a hora legal), nunca a do
+  // aparelho; `timestamp` guarda a hora de parede no fuso DA LOJA (antes o
+  // padrão gravava sempre Brasília e a loja de Manaus via +1 h no espelho).
+  const { rows: [pessoa] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [userId]);
+  const cpf = digitos(pessoa?.cpf || '');
+  const coletor = coletorDaBatida(origem, deviceInfo);
+  const rows = await comNsr(store, async (cliente, { nsr, hashAnterior, agora }) => {
+    const { linha, hash } = marcacaoTipo7({ nsr, marcadoEm: agora, cpf, gravadoEm: agora, coletor, offline: false, hashAnterior, tz });
+    const { rows: gravada } = await cliente.query(
+      `INSERT INTO ponto_records (user_id, user_name, store, type, latitude, longitude, accuracy, selfie_url, address, device_info, origem, quiosque_id, rosto_distancia,
+                                  timestamp, marcado_em, gravado_em, nsr, hash, linha_afd, coletor, offline, cpf, fonte)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+               ($14::timestamptz AT TIME ZONE $15), $14, $14, $16, $17, $18, $19, FALSE, $20, 'O') RETURNING *`,
+      [userId, userName, store, type, latitude, longitude, accuracy, selfieUrl, address, deviceInfo, origem, quiosqueId, distancia,
+       agora, tz, nsr, hash, linha, coletor, cpf || null]
+    );
+    gravada.hash = hash;
+    return gravada;
+  });
 
   // Batidas anteriores de hoje e a jornada do dia: dizem se esta é a
   // "Saída almoço"/"Volta do almoço" (comprovante) e qual horário vale
@@ -1908,7 +2049,7 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
   let jornadaHoje = null;
   try {
     const { rows: antes } = await pool.query(
-      'SELECT type FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 AND id <> $3 ORDER BY timestamp ASC',
+      `SELECT type FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 AND id <> $3 AND ${VALIDA} ORDER BY timestamp ASC`,
       [userId, today, rows[0].id]
     );
     tiposAnterioresHoje = antes.map(r => r.type);
@@ -3361,6 +3502,40 @@ export default async function handler(req, res) {
       // ── Dropar colunas antigas que sobraram (sem dados relevantes) ──
       await pool.query("ALTER TABLE ponto_records DROP COLUMN IF EXISTS punch_type");
       await pool.query("ALTER TABLE ponto_records DROP COLUMN IF EXISTS punch_timestamp");
+      // ── Registro fiel (Portaria MTP 671/2021, arts. 74, 79, 81 e 82) ──
+      // A marcação original nunca é alterada nem apagada: o tratamento
+      // (corrigir, excluir, incluir) marca a original como desconsiderada e
+      // grava a incluída como outra linha (fonte 'I'), cada uma com motivo,
+      // quem e quando — como o AEJ pede (tpMarc "D", fonteMarc "I"). A original
+      // ganha NSR por empregador e o hash SHA-256 encadeado do AFD (tipo 7);
+      // `linha_afd` é a linha exata gravada no momento da marcação.
+      for (const col of [
+        'nsr BIGINT', 'hash TEXT', 'linha_afd TEXT', 'marcado_em TIMESTAMPTZ', 'gravado_em TIMESTAMPTZ',
+        'coletor VARCHAR(2)', 'offline BOOLEAN DEFAULT FALSE', 'cpf VARCHAR(11)', "fonte VARCHAR(1) DEFAULT 'O'",
+        'motivo TEXT', 'desconsiderada BOOLEAN DEFAULT FALSE', 'desconsiderada_motivo TEXT',
+        'desconsiderada_por TEXT', 'desconsiderada_em TIMESTAMPTZ', 'substitui_id INTEGER',
+      ]) await pool.query(`ALTER TABLE ponto_records ADD COLUMN IF NOT EXISTS ${col}`);
+      // As manuais de antes desta mudança são inclusões do gestor.
+      await pool.query("UPDATE ponto_records SET fonte = 'I' WHERE is_manual = TRUE AND nsr IS NULL AND fonte = 'O'");
+      await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS ponto_records_nsr_loja ON ponto_records (LOWER(TRIM(store)), nsr) WHERE nsr IS NOT NULL');
+      await pool.query(`CREATE TABLE IF NOT EXISTS ponto_nsr (
+        store TEXT PRIMARY KEY, ultimo BIGINT NOT NULL DEFAULT 0, ultimo_hash TEXT
+      )`);
+      await pool.query(`CREATE TABLE IF NOT EXISTS ponto_afd_eventos (
+        id SERIAL PRIMARY KEY, store TEXT NOT NULL, nsr BIGINT NOT NULL, tipo SMALLINT NOT NULL,
+        gravado_em TIMESTAMPTZ NOT NULL DEFAULT now(), dados JSONB NOT NULL, UNIQUE (store, nsr)
+      )`);
+      await pool.query(`CREATE TABLE IF NOT EXISTS ponto_tratamentos (
+        id SERIAL PRIMARY KEY, store TEXT NOT NULL, record_id INTEGER, user_id INTEGER, acao TEXT NOT NULL,
+        antes JSONB, depois JSONB, motivo TEXT, por TEXT, em TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+      await pool.query('CREATE INDEX IF NOT EXISTS ponto_tratamentos_loja ON ponto_tratamentos (store, em DESC)');
+      // Identificação que a Portaria 671 exige no comprovante, no espelho, no
+      // AFD e no AEJ: do empregador (na linha do dono) e do trabalhador.
+      for (const col of [
+        'cpf VARCHAR(11)', 'pis VARCHAR(11)', 'cargo TEXT', 'data_admissao DATE', 'matricula_esocial TEXT',
+        'empregador_tipo VARCHAR(1)', 'empregador_doc VARCHAR(14)', 'razao_social TEXT', 'local_prestacao TEXT', 'cno_caepf VARCHAR(14)',
+      ]) await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS ${col}`);
       // ── Tabela de Câmeras ──
       await pool.query(`
         CREATE TABLE IF NOT EXISTS store_cameras (
@@ -5443,6 +5618,19 @@ export default async function handler(req, res) {
           }
         }
 
+        // Escala, tolerância e horários da jornada decidem o saldo e as faltas:
+        // são da chefia do ponto. Antes, o próprio funcionário (ou um gestor
+        // sem permissão de ponto) tirava a escala e zerava as faltas dele.
+        const mexeuNaJornada = [
+          ['schedule_id', schedule_id], ['ponto_tolerancia', ponto_tolerancia],
+          ['ponto_hora_entrada', ponto_hora_entrada], ['ponto_hora_saida', ponto_hora_saida],
+          ['ponto_last_worked_day', req.body.ponto_last_worked_day],
+        ].some(([campo, valor]) => valor !== undefined && String(valor ?? '').slice(0, 10) !== String(user[campo] ?? '').slice(0, 10)
+          && !(campo === 'ponto_last_worked_day' && user[campo] && valor && new Date(valor).toISOString().slice(0, 10) === new Date(user[campo]).toISOString().slice(0, 10)));
+        if (mexeuNaJornada && !(await podeGerirPonto(authUser))) {
+          return res.status(403).json({ error: 'Escala e jornada só podem ser alteradas por quem gerencia o ponto.' });
+        }
+
         // Gestor não pode alterar campos sensíveis de um admin
         if (authUser.role === 'gestor' && user.role === 'admin') {
           // Gestor pode editar dados básicos do admin mas não campos de controle
@@ -6432,7 +6620,7 @@ export default async function handler(req, res) {
           // últimos 7 dias, a loja não está usando o módulo — avisar "fulano
           // não bateu ponto" todo dia só ensina o gestor a bloquear o número.
           const { rows: usoRecente } = await pool.query(
-            "SELECT 1 FROM ponto_records WHERE store = $1 AND timestamp >= NOW() - INTERVAL '7 days' LIMIT 1",
+            "SELECT 1 FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND timestamp >= (NOW() AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '7 days' LIMIT 1",
             [storeName]
           );
           if (usoRecente.length === 0) continue;
@@ -6446,7 +6634,7 @@ export default async function handler(req, res) {
 
           // Buscar quem JÁ bateu entrada hoje
           const { rows: pontoHoje } = await pool.query(
-            "SELECT DISTINCT user_id FROM ponto_records WHERE store = $1 AND type = 'entrada' AND timestamp::date = $2",
+            "SELECT DISTINCT user_id FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND type = 'entrada' AND timestamp::date = $2 AND desconsiderada IS NOT TRUE",
             [storeName, today]
           );
           const quemBateu = new Set(pontoHoje.map(r => r.user_id));
@@ -8351,25 +8539,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // A próxima batida pelo que já foi batido: hoje termina em entrada →
       // saída; nada hoje mas um turno aberto há menos de 16 h (noturno que
       // passou da meia-noite) → saída; senão, entrada.
-      const proximaDoFuncionario = async (userId) => {
-        const hoje = new Date().toLocaleDateString('en-CA', { timeZone: tz });
-        const { rows: deHoje } = await pool.query(
-          'SELECT type FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 ORDER BY timestamp ASC',
-          [userId, hoje]
-        );
-        const tipos = deHoje.map(r => r.type);
-        let tipo = tipos.length > 0 && tipos[tipos.length - 1] === 'entrada' ? 'saida' : 'entrada';
-        if (tipos.length === 0) {
-          const { rows: ultima } = await pool.query(
-            `SELECT type, timestamp > (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '16 hours' AS recente
-               FROM ponto_records WHERE user_id = $1 ORDER BY timestamp DESC LIMIT 1`,
-            [userId]
-          );
-          if (ultima[0]?.type === 'entrada' && ultima[0].recente) tipo = 'saida';
-        }
-        const jornada = await getEmployeeScheduleForDay(pool, userId, hoje).catch(() => null);
-        return { tipo, rotulo: rotuloDaBatida(tipos, tipo, almocoAgora(jornada, tz)) };
-      };
+      const proximaDoFuncionario = (userId) => proximaBatidaDoFuncionario(userId, tz);
 
       if (url.includes('/api/quiosque/rostos') && method === 'GET') {
         const { rows } = await pool.query(
@@ -8400,10 +8570,17 @@ A mensagem é lida pelo próprio funcionário, no celular:
         if (!(distancia <= LIMIAR_DO_ROSTO_NO_SERVIDOR)) {
           return res.status(403).json({ error: 'O rosto não confere com o cadastro. Chegue mais perto ou use a sua própria conta.' });
         }
+        // O tablet recebe os descritores do cadastro para reconhecer na hora;
+        // mandar de volta o descritor do cadastro, idêntico, dava distância 0 e
+        // batia o ponto de qualquer colega sem rosto nenhum na frente da câmera.
+        // Duas leituras de um rosto de verdade nunca saem idênticas.
+        if (distancia < 0.01) {
+          return res.status(403).json({ error: 'Leitura do rosto inválida. Olhe para a câmera e tente de novo.' });
+        }
         // Dois toques no Confirmar (ou duas pessoas na fila e o mesmo rosto
         // de novo) não podem virar entrada e saída no mesmo minuto.
         const { rows: recente } = await pool.query(
-          `SELECT 1 FROM ponto_records WHERE user_id = $1 AND timestamp > (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '60 seconds' LIMIT 1`,
+          `SELECT 1 FROM ponto_records WHERE user_id = $1 AND marcado_em > now() - INTERVAL '60 seconds' AND ${VALIDA} LIMIT 1`,
           [f.id]
         );
         if (recente.length > 0) return res.status(409).json({ error: `${f.name}, o seu ponto acabou de ser registrado.` });
@@ -8454,13 +8631,13 @@ A mensagem é lida pelo próprio funcionário, no celular:
         if (dono.length === 0 || !mesmaLoja(dono[0].store, authPonto.store)) {
           return res.status(403).json({ error: 'Você só pode consultar o ponto da sua própria loja.' });
         }
+        // As batidas de um colega trazem selfie e GPS: são da chefia.
+        if (!(await podeGerirPonto(authPonto))) {
+          return res.status(403).json({ error: 'Você só pode consultar o seu próprio ponto.' });
+        }
       }
       // Buscar timezone da loja
-      let tz = 'America/Sao_Paulo';
-      if (store) {
-        const { rows: admins } = await pool.query("SELECT timezone FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1", [store]);
-        if (admins.length > 0 && admins[0].timezone) tz = admins[0].timezone;
-      }
+      const tz = await fusoDaLoja(store || authPonto.store);
       const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
       // hora_local vem formatada pelo próprio Postgres. A coluna timestamp é
       // "without time zone" e já guarda a hora de parede da loja
@@ -8470,7 +8647,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // no banco, o fuso do processo deixa de influenciar.
       const { rows } = await pool.query(
         `SELECT *, to_char(timestamp, 'HH24:MI') AS hora_local
-         FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 ORDER BY timestamp ASC`,
+         FROM ponto_records WHERE user_id = $1 AND timestamp::date = $2 AND ${VALIDA} ORDER BY timestamp ASC`,
         [userId, today]
       );
       const entrada = rows.find(r => r.type === 'entrada');
@@ -8505,9 +8682,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       const month = searchParams.get('month'); // yyyy-mm
       if (!store || !month) return res.status(400).json({ error: 'store e month obrigatórios' });
       // Buscar timezone da loja
-      let tz = 'America/Sao_Paulo';
-      const { rows: tzAdmins } = await pool.query("SELECT timezone FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1", [store]);
-      if (tzAdmins.length > 0 && tzAdmins[0].timezone) tz = tzAdmins[0].timezone;
+      const tz = await fusoDaLoja(store);
       const startDate = `${month}-01`;
       const endDate = new Date(parseInt(month.split('-')[0]), parseInt(month.split('-')[1]), 0).toISOString().split('T')[0];
       // Data e hora formatadas no banco: o valor guardado já é a hora de parede da
@@ -8515,7 +8690,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // Esta planilha vai para a contabilidade — o horário precisa ser o real.
       const { rows } = await pool.query(
         `SELECT *, to_char(timestamp, 'DD/MM/YYYY') AS data_local, to_char(timestamp, 'HH24:MI') AS hora_local
-         FROM ponto_records WHERE store = $1 AND timestamp::date BETWEEN $2 AND $3 ORDER BY timestamp ASC`,
+         FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND timestamp::date BETWEEN $2 AND $3 AND ${VALIDA} ORDER BY timestamp ASC`,
         [store, startDate, endDate]
       );
       // Gerar CSV
@@ -8565,14 +8740,11 @@ A mensagem é lida pelo próprio funcionário, no celular:
           return res.status(403).json({ error: 'Você só pode lançar ponto de funcionários da sua própria loja.' });
         }
       }
-      const { rows } = await pool.query(
-        `INSERT INTO ponto_records (user_id, user_name, store, type, timestamp, is_manual, notes, edited_by)
-         VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7) RETURNING *`,
-        // Quem lançou é quem está logado (como no PUT de /api/ponto/record):
-        // o nome vindo do corpo deixava assinar o ajuste como outra pessoa.
-        [userId, userName, store, type, timestamp, notes || 'Ajuste manual pelo gestor', authPonto.email || 'Gestor']
-      );
-      return res.status(200).json({ success: true, record: rows[0] });
+      // Marcação incluída pelo gestor (AEJ: fonte "I"): o motivo é obrigatório.
+      const motivo = String(notes || '').trim();
+      if (motivo.length < 3) return res.status(400).json({ error: 'Informe o motivo da inclusão (ex.: "esqueceu de bater a saída").' });
+      const record = await incluirMarcacao({ userId, userName, store, type, timestamp, motivo, por: authPonto.email || 'Gestor' });
+      return res.status(200).json({ success: true, record });
     }
 
     // ── Banco de horas: saldo parcial por funcionário ─────────────────
@@ -8605,7 +8777,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
     // POST { periodo: 'fechado' | 'parcial' }: o último período fechado (o que o
     // contador usa na folha) ou o período atual até ontem.
     if (url.includes('/api/ponto/fechamento')) {
-      if (!['admin', 'master', 'gestor'].includes(authPonto?.role)) {
+      if (!(await podeGerirPonto(authPonto))) {
         return res.status(403).json({ error: 'Somente o administrador ou gestor pode ver e enviar o fechamento do ponto.' });
       }
       await garantirFechamentosEnviados();
@@ -8725,41 +8897,47 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // do token é o que impede alcançar o ponto de outra empresa. Duas consultas
       // em vez de SQL montado por concatenação: o master enxerga tudo, o resto
       // enxerga a própria loja, e nenhum nome de loja entra na string da query.
-      const EDITA_PONTO = `UPDATE ponto_records
-           SET type = COALESCE($1, type),
-               timestamp = COALESCE($2, timestamp),
-               notes = COALESCE($3, notes),
-               is_manual = TRUE,
-               edited_by = COALESCE($4, edited_by),
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = $5`;
-
-      if (method === 'PUT') {
-        if (!podeEditarPonto) return res.status(403).json({ error: 'Sem permissão para editar registros de ponto.' });
-        const { id, type, timestamp, notes } = req.body;
-        if (!id) return res.status(400).json({ error: 'id do registro é obrigatório' });
-        if (type && !['entrada', 'saida'].includes(type)) return res.status(400).json({ error: 'type deve ser entrada ou saida' });
-
-        // Quem editou é quem está logado. O campo vinha do corpo da requisição:
-        // dava para assinar a correção com o nome de outra pessoa, justamente no
-        // dado que serve para provar quem mexeu.
-        const editor = authPonto.email || 'Gestor';
-
-        const { rows } = authPonto.role === 'master'
-          ? await pool.query(EDITA_PONTO + ' RETURNING *', [type, timestamp, notes, editor, id])
-          : await pool.query(EDITA_PONTO + ' AND LOWER(TRIM(store)) = LOWER(TRIM($6)) RETURNING *', [type, timestamp, notes, editor, id, authPonto.store]);
-        if (rows.length === 0) return res.status(404).json({ error: 'Registro não encontrado nesta loja.' });
-        return res.status(200).json({ success: true, record: rows[0] });
+      // Corrigir ou excluir nunca mexe na marcação original (Portaria 671,
+      // art. 74): ela fica guardada como "desconsiderada", com motivo, e a
+      // correção entra como marcação incluída (fonte "I"), apontando para a
+      // que substitui. O PUT e o DELETE de sempre continuam funcionando para
+      // a tela, mas agora fazem o tratamento.
+      const id = method === 'DELETE' ? (searchParams.get('id') || req.body?.id) : req.body?.id;
+      if ((method === 'PUT' || method === 'DELETE') && !podeEditarPonto) {
+        return res.status(403).json({ error: 'Sem permissão para corrigir registros de ponto.' });
       }
-      if (method === 'DELETE') {
-        if (!podeEditarPonto) return res.status(403).json({ error: 'Sem permissão para excluir registros de ponto.' });
-        const id = searchParams.get('id') || req.body?.id;
-        if (!id) return res.status(400).json({ error: 'id é obrigatório' });
-        const alvo = authPonto.role === 'master'
-          ? await pool.query('DELETE FROM ponto_records WHERE id = $1 RETURNING id', [id])
-          : await pool.query('DELETE FROM ponto_records WHERE id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2)) RETURNING id', [id, authPonto.store]);
-        if (alvo.rowCount === 0) return res.status(404).json({ error: 'Registro não encontrado nesta loja.' });
-        return res.status(200).json({ success: true });
+      if (method === 'PUT' || method === 'DELETE') {
+        if (!id) return res.status(400).json({ error: 'id do registro é obrigatório' });
+        const { rows: achada } = authPonto.role === 'master'
+          ? await pool.query('SELECT * FROM ponto_records WHERE id = $1', [id])
+          : await pool.query('SELECT * FROM ponto_records WHERE id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2))', [id, authPonto.store]);
+        const original = achada[0];
+        if (!original) return res.status(404).json({ error: 'Registro não encontrado nesta loja.' });
+        if (original.desconsiderada) return res.status(409).json({ error: 'Esta marcação já foi desconsiderada.' });
+        const por = authPonto.email || 'Gestor';
+
+        if (method === 'DELETE') {
+          const motivo = String(searchParams.get('motivo') || req.body?.motivo || '').trim() || 'Desconsiderada pelo gestor';
+          await desconsiderarMarcacao(original, motivo, por);
+          return res.status(200).json({ success: true, desconsiderada: true });
+        }
+
+        const { type, timestamp, notes } = req.body;
+        if (type && !['entrada', 'saida'].includes(type)) return res.status(400).json({ error: 'type deve ser entrada ou saida' });
+        const novoTipo = type || original.type;
+        // O horário vem como "AAAA-MM-DDTHH:MM:SS" (hora de parede da loja).
+        const { rows: [atual] } = await pool.query("SELECT to_char(timestamp, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS t FROM ponto_records WHERE id = $1", [original.id]);
+        const novoHorario = timestamp || atual.t;
+        if (novoTipo === original.type && novoHorario.slice(0, 16) === String(atual.t).slice(0, 16)) {
+          return res.status(400).json({ error: 'Nada mudou: escolha outro horário ou outro tipo.' });
+        }
+        const motivo = String(notes || '').trim() || 'Corrigida pelo gestor';
+        await desconsiderarMarcacao(original, motivo, por);
+        const record = await incluirMarcacao({
+          userId: original.user_id, userName: original.user_name, store: original.store,
+          type: novoTipo, timestamp: novoHorario, motivo, por, substitui: original.id,
+        });
+        return res.status(200).json({ success: true, record });
       }
     }
 
@@ -8774,8 +8952,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         await garantirPontoFacial();
         const { rows: euMesmo } = await pool.query('SELECT name, ponto_modo FROM users WHERE id = $1', [userId]);
         const userName = euMesmo[0]?.name || authPonto.email || 'Colaborador';
-        if (!userId || !store || !type) return res.status(400).json({ error: 'userId, store e type obrigatórios' });
-        if (!['entrada', 'saida'].includes(type)) return res.status(400).json({ error: 'type deve ser entrada ou saida' });
+        if (!userId || !store) return res.status(400).json({ error: 'userId e store obrigatórios' });
         // O gestor escolheu, na ficha, que este funcionário bate só no ponto
         // da loja (tablet com reconhecimento facial).
         if (modoDePonto(euMesmo[0]?.ponto_modo) === 'loja') {
@@ -8784,7 +8961,16 @@ A mensagem é lida pelo próprio funcionário, no celular:
         // Validar GPS
         if (!latitude || !longitude) return res.status(400).json({ error: 'Geolocalização obrigatória. Ative o GPS.' });
         if (accuracy && accuracy > 200) return res.status(400).json({ error: `Precisão do GPS muito baixa (${Math.round(accuracy)}m). Vá para um local aberto.` });
-        return registrarBatidaDePonto(res, { userId, userName, store, type, latitude, longitude, accuracy, selfie, address, deviceInfo });
+        // Dois toques no botão não viram entrada e saída no mesmo minuto.
+        const { rows: recente } = await pool.query(
+          `SELECT 1 FROM ponto_records WHERE user_id = $1 AND marcado_em > now() - INTERVAL '60 seconds' AND ${VALIDA} LIMIT 1`, [userId]
+        );
+        if (recente.length > 0) return res.status(409).json({ error: 'Seu ponto acabou de ser registrado.' });
+        // O tipo é o da sequência (como no tablet), não o do botão: o botão
+        // deixava duas entradas seguidas. `type` do corpo é só a dica da tela.
+        const { tipo } = await proximaBatidaDoFuncionario(userId, await fusoDaLoja(store));
+        if (type && type !== tipo) console.log(`[ponto] ${userName}: a tela pediu ${type}, a sequência manda ${tipo}.`);
+        return registrarBatidaDePonto(res, { userId, userName, store, type: tipo, latitude, longitude, accuracy, selfie, address, deviceInfo });
       }
       // GET — listar registros
       // O espelho da loja inteira (selfies, GPS e endereço de cada batida) é
@@ -8800,7 +8986,8 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // hora_local e data_local vêm prontas do banco: o timestamp guardado já é a
       // hora de parede da loja, e reconvertê-lo no Node ou no navegador deslocava
       // tudo em 3 horas. O frontend deve exibir estes campos como estão.
-      let query = `SELECT *, to_char(timestamp, 'HH24:MI') AS hora_local, to_char(timestamp, 'DD/MM/YYYY') AS data_local FROM ponto_records WHERE store = $1`;
+      let query = `SELECT *, to_char(timestamp, 'HH24:MI') AS hora_local, to_char(timestamp, 'DD/MM/YYYY') AS data_local FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1))`
+        + (searchParams.get('todas') === '1' ? '' : ` AND ${VALIDA}`);
       let qParams = [store];
       if (date) {
         query += ' AND timestamp::date = $2';
@@ -9505,7 +9692,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
               'SELECT id, title, recurrence, weekdays, scheduled_date, category FROM checklists WHERE LOWER(store) = LOWER($1)', [userStore]
             );
             const { rows: todayPonto } = await pool.query(
-              "SELECT user_name, type, timestamp FROM ponto_records WHERE store = $1 AND timestamp::date = $2 ORDER BY timestamp ASC",
+              "SELECT user_name, type, timestamp FROM ponto_records WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND timestamp::date = $2 AND desconsiderada IS NOT TRUE ORDER BY timestamp ASC",
               [userStore, todayDate]
             );
             const { rows: employees } = await pool.query(
