@@ -47,6 +47,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
 
   const [selectedSchedule, setSelectedSchedule] = useState(employee.schedule_id || '');
   const [lastWorkedDay, setLastWorkedDay] = useState(employee.ponto_last_worked_day ? employee.ponto_last_worked_day.split('T')[0] : '');
+  const [valeAPartirDe, setValeAPartirDe] = useState(() => new Date().toLocaleDateString('en-CA'));
 
   const scheduleObj = Array.isArray(schedules) ? schedules.find(s => s.id === (selectedSchedule ? Number(selectedSchedule) : null)) : null;
   const is12x36 = scheduleObj?.type === '12x36';
@@ -62,6 +63,7 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
         },
         body: JSON.stringify({
           schedule_id: selectedSchedule || null,
+          vale_a_partir_de: valeAPartirDe,
           ponto_last_worked_day: is12x36 && lastWorkedDay ? lastWorkedDay : null
         })
       });
@@ -386,6 +388,10 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
         isProjectedWorkday = currentDate.getDay() !== 0 && currentDate.getDay() !== 6;
       }
 
+      // Folga ou trabalho pela escala que valia NAQUELE dia (o servidor sabe da troca de turno).
+      const doServidor = infoDoDia[currentDateStr];
+      if (doServidor && doServidor.esperado_min !== null) isProjectedWorkday = !doServidor.folga;
+
       // Atestado/feriado lançado: o dia sai marcado, não como falta.
       const abonoDoDia = infoDoDia[currentDateStr]?.abono || null;
       const falta = currentDate < new Date() && !hasRecords && isProjectedWorkday && !abonoDoDia;
@@ -511,6 +517,12 @@ export default function EmployeeProfile({ employee, onBack, schedules, userProfi
                   <p className="pt-dica">Base para cálculo automático das folgas intercaladas.</p>
                 </div>
               )}
+
+              <label style={{ display: 'block', marginBottom: 12 }}>
+                <span style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>A troca de turno vale a partir de</span>
+                <input type="date" value={valeAPartirDe} onChange={e => setValeAPartirDe(e.target.value)} style={{ width: '100%', padding: '10px', border: '1px solid var(--border, #d6d3d1)', borderRadius: 8 }} />
+                <small style={{ color: 'var(--text-muted)' }}>Os dias antes dessa data continuam com o turno antigo no banco de horas.</small>
+              </label>
 
               <button type="button" className="btn-primary" onClick={handleSaveScheduleConfig} disabled={savingSchedule} style={{ width: '100%', padding: '12px', fontSize: '0.92rem' }}>
                 {savingSchedule ? 'Salvando...' : 'Salvar Regras'}

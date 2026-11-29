@@ -1506,10 +1506,82 @@ async function carregarEscalaDoFuncionario(pool, userId) {
     const { rows: admins } = await pool.query("SELECT ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1", [user.store]);
     admin = admins[0] || null;
   }
-  return { user, schedule, weekdays, admin };
+  await garantirHistoricoDeEscala(pool);
+  const { rows: historico } = await pool.query(
+    "SELECT to_char(valido_ate, 'YYYY-MM-DD') AS valido_ate, escala FROM ponto_escala_historico WHERE user_id = $1 ORDER BY valido_ate", [userId]);
+  return { user, schedule, weekdays, admin, historico };
 }
 
-function jornadaNoDia({ user, schedule, weekdays, admin }, date) {
+// ── Escala com data de início ─────────────────────────────────────────────────
+//
+// A Pet Nature perguntou (29/11/2026): "se eu alterar o turno, os dias passados
+// mudam?". Mudavam: o banco de horas era sempre calculado com a escala atual.
+// Cada linha guarda a escala que valia ATÉ `valido_ate` (esse dia já é da nova).
+let historicoDeEscalaPronto = false;
+async function garantirHistoricoDeEscala(pool) {
+  if (historicoDeEscalaPronto) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ponto_escala_historico (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      store VARCHAR(255),
+      valido_ate DATE NOT NULL,
+      escala JSONB NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  historicoDeEscalaPronto = true;
+}
+
+/** O dia em que a mudança passa a valer: o escolhido na tela ou hoje (São Paulo). */
+function diaDeInicioDaEscala(valor) {
+  const v = String(valor || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return v;
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
+/**
+ * Antes de mudar a escala de alguém, guarda a que valia até `inicio`. Quem não
+ * tinha escala não ganha histórico: a primeira escala vale para tudo, como sempre.
+ */
+async function guardarEscalaAnterior(pool, userId, store, inicio) {
+  const atual = await carregarEscalaDoFuncionario(pool, userId);
+  if (!atual) return;
+  // Já havia uma troca marcada para essa data ou depois: o que vale antes de
+  // `inicio` é a linha dela, só que agora ela termina em `inicio`.
+  const posterior = (atual.historico || []).find(h => h.valido_ate >= inicio);
+  if (posterior) {
+    await pool.query('DELETE FROM ponto_escala_historico WHERE user_id = $1 AND valido_ate > $2', [userId, posterior.valido_ate]);
+    await pool.query('UPDATE ponto_escala_historico SET valido_ate = $3 WHERE user_id = $1 AND valido_ate = $2', [userId, posterior.valido_ate, inicio]);
+    return;
+  }
+  if (!atual.schedule) return;
+  const { ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia, ponto_last_worked_day } = atual.user;
+  await pool.query('INSERT INTO ponto_escala_historico (user_id, store, valido_ate, escala) VALUES ($1, $2, $3, $4)', [
+    userId, store, inicio,
+    JSON.stringify({ schedule: atual.schedule, weekdays: atual.weekdays, ficha: { ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia, ponto_last_worked_day } }),
+  ]);
+}
+
+/** O mesmo para todo mundo que usa a escala que vai mudar ou ser apagada. */
+async function guardarEscalaDeQuemUsa(pool, scheduleId, store, inicio) {
+  const { rows } = await pool.query(
+    'SELECT u.id, u.store FROM users u JOIN work_schedules w ON w.id = u.schedule_id WHERE w.id = $1 AND LOWER(w.store) = LOWER($2)', [scheduleId, store]);
+  for (const u of rows) await guardarEscalaAnterior(pool, u.id, u.store, inicio);
+}
+
+function jornadaNoDia(escala, date) {
+  const dia = date instanceof Date
+    ? date.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    : String(date).slice(0, 10);
+  const antiga = (escala.historico || []).find(h => dia < h.valido_ate)?.escala;
+  const doDia = antiga
+    ? { ...escala, user: { ...escala.user, ...antiga.ficha }, schedule: antiga.schedule, weekdays: antiga.weekdays }
+    : escala;
+  return { ...jornadaDaEscala(doDia, date), temEscala: !!doDia.schedule };
+}
+
+function jornadaDaEscala({ user, schedule, weekdays, admin }, date) {
   if (schedule) {
     // O parâmetro chega ora como Date, ora como texto 'YYYY-MM-DD'.
     // Para o texto, lê as partes direto: new Date('2026-08-23') é meia-noite UTC
@@ -1739,7 +1811,8 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
     const primeiroDia = comecouEm[p.id] || null;
     if (!userId && p.role === 'admin' && !minhas.some(b => b.dia >= inicio && b.dia <= ultimoDia)) continue;
     const escala = await carregarEscalaDoFuncionario(pool, p.id);
-    const temEscala = !!escala?.schedule;
+    let temEscala = !!escala?.schedule;
+    let teveEscala = temEscala;
 
     // Pares entrada→saída, em sequência. Turno de mais de 16 h é batida
     // esquecida, não jornada: o par não conta e o dia fica "incompleto".
@@ -1770,6 +1843,8 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       if (!primeiroDia || dia < primeiroDia) continue;
       // (a regra da escala 12x36 vive em jornadaNoDia)
       const jornada = escala ? jornadaNoDia(escala, dia) : { isWorkday: false };
+      temEscala = jornada.temEscala ?? !!escala?.schedule; // a escala que valia NAQUELE dia
+      if (temEscala) teveEscala = true;
       const doDia = minhas.filter(b => b.dia === dia);
       let trabalhado = trabalhadoPorDia[dia] || 0;
       // Quem bate só entrada e saída (um par) não bate o almoço, e o par cobre o
@@ -1824,12 +1899,12 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       user_id: p.id,
       nome: p.name,
       escala: escala?.schedule ? escala.schedule.name : null,
-      sem_escala: !temEscala,
+      sem_escala: !teveEscala,
       totais: {
         trabalhado_min: tot.trabalhado,
-        esperado_min: temEscala ? tot.esperado : null,
-        abonado_min: temEscala ? tot.abonado : 0,
-        saldo_min: temEscala ? tot.saldo : null,
+        esperado_min: teveEscala ? tot.esperado : null,
+        abonado_min: teveEscala ? tot.abonado : 0,
+        saldo_min: teveEscala ? tot.saldo : null,
         faltas: tot.faltas,
         dias_abonados: tot.diasAbonados,
         dias_incompletos: tot.incompletos,
@@ -6282,6 +6357,11 @@ export default async function handler(req, res) {
         }
 
 
+        // Trocou o turno: os dias antes da data de início continuam com o antigo.
+        if (schedule_id !== undefined && String(finalScheduleId || '') !== String(user.schedule_id || '')) {
+          await guardarEscalaAnterior(pool, user.id, user.store, diaDeInicioDaEscala(req.body.vale_a_partir_de));
+        }
+
         if (finalStatus === 'active' && user.status !== 'active') {
           const resetChecklists = user.status === 'trial' ? ', checklists_used = 0, upgrade_alert_sent = FALSE' : '';
           await pool.query(`
@@ -6425,6 +6505,7 @@ export default async function handler(req, res) {
 
       if (method === 'PUT' && scheduleId) {
         const { name, type, hora_entrada, hora_saida, intervalo_inicio, intervalo_fim, tolerancia, cycle_work_days, cycle_off_days, saturday_active, sunday_active, color, weekdays } = req.body;
+        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala(req.body.vale_a_partir_de));
         const { rows } = await pool.query(
           `UPDATE work_schedules SET name = $1, type = $2, hora_entrada = $3, hora_saida = $4, intervalo_inicio = $5, intervalo_fim = $6, tolerancia = $7, cycle_work_days = $8, cycle_off_days = $9, saturday_active = $10, sunday_active = $11, color = $12
            WHERE id = $13 AND LOWER(store) = LOWER($14) RETURNING *`,
@@ -6454,6 +6535,7 @@ export default async function handler(req, res) {
         // outra loja zerava o schedule_id dos funcionários DELA (o UPDATE não
         // filtrava loja) e o DELETE depois não apagava nada — estrago alheio
         // com resposta de sucesso.
+        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala());
         const r = await pool.query('DELETE FROM work_schedules WHERE id = $1 AND LOWER(store) = LOWER($2) RETURNING id', [scheduleId, store]);
         if (r.rowCount === 0) return res.status(404).json({ error: 'Escala não encontrada nesta loja.' });
         await pool.query('UPDATE users SET schedule_id = NULL WHERE schedule_id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2))', [scheduleId, store]);

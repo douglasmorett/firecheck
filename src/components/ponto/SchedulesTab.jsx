@@ -34,6 +34,7 @@ export default function SchedulesTab({ schedules, userProfile, onSchedulesChange
   });
 
   const [saving, setSaving] = useState(false);
+  const [valeAPartirDe, setValeAPartirDe] = useState(() => new Date().toLocaleDateString("en-CA"));
   const [error, setError] = useState(null);
 
   const handleEditSchedule = (sch) => {
@@ -94,7 +95,8 @@ export default function SchedulesTab({ schedules, userProfile, onSchedulesChange
         },
         body: JSON.stringify({
           ...scheduleForm,
-          store: userProfile.store
+          store: userProfile.store,
+          vale_a_partir_de: valeAPartirDe
         })
       });
       
@@ -273,6 +275,14 @@ export default function SchedulesTab({ schedules, userProfile, onSchedulesChange
               <p className="pt-aviso" style={{ '--c': 'var(--ink)' }}>
                 <strong>Sobre a 12x36:</strong> os dias de folga são calculados automaticamente para cada funcionário com base no "último dia trabalhado". Você poderá definir isso na ficha individual de cada funcionário.
               </p>
+            )}
+
+            {editingSchedule && (
+              <label style={{ display: 'block', marginTop: 8 }}>
+                <span style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 4 }}>A mudança vale a partir de</span>
+                <input type="date" value={valeAPartirDe} onChange={e => setValeAPartirDe(e.target.value)} style={{ width: '100%', padding: 10, border: '1px solid var(--border, #d6d3d1)', borderRadius: 8 }} />
+                <small style={{ color: 'var(--text-muted)' }}>Os dias antes dessa data continuam com o horário antigo. Para corrigir um erro nos dias passados, escolha uma data anterior.</small>
+              </label>
             )}
 
             <div className="pt-acoes" style={{ marginTop: '8px' }}>
