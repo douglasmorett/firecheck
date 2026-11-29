@@ -1,4 +1,5 @@
 import pkg from 'pg';
+import { lerAtribuidos, novosAtribuidos, textoDaAtribuicao } from './_aviso-atribuicao.js';
 const { Pool } = pkg;
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import admin, { uploadImage } from './firebase-admin.js';
@@ -1028,6 +1029,43 @@ async function avisarEstoqueAbaixoDoMinimo(store, item, saldo, usuario) {
     }
   } catch (e) {
     console.error('[Estoque] Erro ao avisar estoque baixo:', e.message);
+  }
+}
+
+/** O liga/desliga do aviso de tarefa mora no dono, como a conexão. Ligado por padrão. */
+let colunaDoAvisoPronta = false;
+async function garantirColunaDoAvisoDeTarefa() {
+  if (colunaDoAvisoPronta) return;
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_aviso_atribuicao BOOLEAN DEFAULT TRUE');
+  colunaDoAvisoPronta = true;
+}
+async function avisoDeTarefaLigado(donoId) {
+  await garantirColunaDoAvisoDeTarefa();
+  const { rows } = await pool.query('SELECT wa_aviso_atribuicao FROM users WHERE id = $1', [donoId]);
+  return rows[0]?.wa_aviso_atribuicao !== false;
+}
+
+/**
+ * Manda o WhatsApp a quem acabou de receber a tarefa. Só com o WhatsApp DA
+ * LOJA conectado (nunca pelo número do sistema). Nunca derruba o salvamento.
+ */
+async function avisarNovosAtribuidos({ store, antes, depois, titulo, tipo }) {
+  try {
+    if (!lerAtribuidos(depois).length || !(await instanciaDaLoja(store))) return;
+    const dono = await donoDaLoja(store);
+    if (!dono || !(await avisoDeTarefaLigado(dono.id))) return;
+    const { rows: equipe } = await pool.query(
+      'SELECT id, name, email, phone, whatsapp_phone, whatsapp_active FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1))',
+      [store]
+    );
+    // Em paralelo e com await: numa serverless o que fica pendente morre.
+    await Promise.all(novosAtribuidos(equipe, antes, depois).slice(0, 15).map((p) => {
+      const { numero } = numeroWhatsapp(p.whatsapp_phone || p.phone);
+      if (!numero || p.whatsapp_active === false) return null;
+      return enviarWhatsapp({ telefone: numero, texto: textoDaAtribuicao({ nome: p.name, titulo, tipo, loja: store }), contexto: 'Tarefa atribuída', loja: store });
+    }));
+  } catch (e) {
+    console.error('[Tarefa atribuída] não consegui avisar:', e.message);
   }
 }
 
@@ -4326,8 +4364,10 @@ export default async function handler(req, res) {
         // Ao editar, confirma que o checklist é mesmo da loja de quem está editando.
         // O UPDATE abaixo filtra apenas por id, e os ids são sequenciais: sem esta
         // checagem dava para alterar o checklist de qualquer outro cliente.
+        let atribuidosAntes = null;
         if (id) {
-          const { rows: dono } = await pool.query('SELECT store FROM checklists WHERE id = $1', [id]);
+          const { rows: dono } = await pool.query('SELECT store, assigned_to FROM checklists WHERE id = $1', [id]);
+          atribuidosAntes = dono[0]?.assigned_to ?? null;
           if (dono.length === 0) {
             return res.status(404).json({ error: 'Checklist não encontrado.' });
           }
@@ -4362,12 +4402,14 @@ export default async function handler(req, res) {
             'UPDATE checklists SET title = $1, store = $2, tasks = $3, recurrence = $4, scheduled_date = $5, require_selfie = $6, weekdays = $7, category = $8, require_signature = $9, asset_link_type = $10, assigned_to = $12 WHERE id = $11 RETURNING *',
             [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, id, assignedToVal]
           );
+          await avisarNovosAtribuidos({ store: lojaDono, antes: atribuidosAntes, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
         } else {
           const { rows } = await pool.query(
             'INSERT INTO checklists (title, store, tasks, recurrence, scheduled_date, require_selfie, weekdays, category, require_signature, asset_link_type, assigned_to) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *',
             [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, assignedToVal]
           );
+          await avisarNovosAtribuidos({ store: lojaDono, antes: null, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
         }
       }
@@ -4989,6 +5031,11 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: 'O estoque mínimo de cada item precisa ser um número.' });
         }
 
+        let atribuidosDaListaAntes = null;
+        if (id) {
+          const { rows: antiga } = await pool.query('SELECT assigned_to FROM shopping_lists WHERE id = $1', [id]);
+          atribuidosDaListaAntes = antiga[0]?.assigned_to ?? null;
+        }
         let listId;
         // Editar é "apagar os itens e reinseri-los": vai numa transação, para uma
         // falha no meio (ou um item ruim) não deixar a lista vazia ou pela metade.
@@ -5054,6 +5101,7 @@ export default async function handler(req, res) {
 
         const { rows: result } = await pool.query('SELECT * FROM shopping_lists WHERE id = $1', [listId]);
         const { rows: resultItems } = await pool.query('SELECT * FROM shopping_items WHERE shopping_list_id = $1 ORDER BY sort_order', [listId]);
+        await avisarNovosAtribuidos({ store: result[0]?.store || store, antes: atribuidosDaListaAntes, depois: assignedStr, titulo: title, tipo: 'lista' });
         return res.status(200).json({ ...result[0], items: resultItems });
       }
 
@@ -10034,12 +10082,20 @@ Responda APENAS com JSON válido.`;
           ...estado,
           ...(estado.conectado && conexao.ultimaFalhaEm ? { ultimaFalhaEm: conexao.ultimaFalhaEm, ultimaFalha: conexao.ultimaFalha || null, ultimaFalhaPara: conexao.ultimaFalhaPara || null } : {}),
           destinos: lerDestinos(dono.wa_destinos),
+          avisoDeTarefa: await avisoDeTarefaLigado(dono.id),
           centralCobre: centralCobreLojas(),
           podeMexer,
         });
       }
 
       if (!podeMexer) return res.status(403).json({ error: 'Só o dono da loja muda o WhatsApp da loja.' });
+
+      if (url.includes('/api/whatsapp-loja/aviso-de-tarefa') && method === 'PUT') {
+        const ligado = req.body?.ligado !== false;
+        await garantirColunaDoAvisoDeTarefa();
+        await pool.query('UPDATE users SET wa_aviso_atribuicao = $1 WHERE id = $2', [ligado, dono.id]);
+        return res.status(200).json({ ok: true, ligado });
+      }
 
       if (url.includes('/api/whatsapp-loja/destinos') && method === 'PUT') {
         const entrada = Array.isArray(req.body?.destinos) ? req.body.destinos : [];

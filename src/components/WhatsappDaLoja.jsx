@@ -113,6 +113,16 @@ export default function WhatsappDaLoja() {
     }
   };
 
+  const mudarAvisoDeTarefa = async (ligado) => {
+    setAviso(null);
+    setEstado((e) => ({ ...e, avisoDeTarefa: ligado }));
+    const r = await fetch(`${API_URL}/api/whatsapp-loja/aviso-de-tarefa`, { method: 'PUT', headers: cabecalhos(), body: JSON.stringify({ ligado }) }).catch(() => null);
+    if (!r?.ok) {
+      setEstado((e) => ({ ...e, avisoDeTarefa: !ligado }));
+      setAviso({ ok: false, texto: 'Não deu para salvar. Tente de novo.' });
+    }
+  };
+
   const salvarDestinos = async () => {
     setSalvando(true);
     setAviso(null);
@@ -223,6 +233,15 @@ export default function WhatsappDaLoja() {
       )}
 
       <div style={{ marginTop: '22px', borderTop: '1px solid var(--border-color)', paddingTop: '18px' }}>
+        <label style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', marginBottom: '18px', cursor: podeMexer ? 'pointer' : 'default' }}>
+          <input type="checkbox" checked={estado.avisoDeTarefa !== false} disabled={!podeMexer} onChange={(e) => mudarAvisoDeTarefa(e.target.checked)} style={{ width: '18px', height: '18px', marginTop: '2px', flexShrink: 0 }} />
+          <span>
+            <strong style={{ display: 'block', fontSize: '0.98rem' }}>Avisar o colaborador quando receber uma tarefa</strong>
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.86rem', lineHeight: 1.5 }}>
+              Ao direcionar um checklist ou uma lista para alguém, a pessoa recebe na hora, no WhatsApp do cadastro dela, enviado pelo WhatsApp da loja.
+            </span>
+          </span>
+        </label>
         <strong style={{ display: 'block', fontSize: '0.98rem' }}>Quem recebe os avisos</strong>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem', margin: '4px 0 12px', lineHeight: 1.5 }}>
           O dono e cada gestor recebem no número que cadastraram (o seu fica logo abaixo). Para mandar também para outros números
