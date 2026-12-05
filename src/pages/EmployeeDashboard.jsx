@@ -41,22 +41,6 @@ const handle401 = (res, navigate) => {
   return res;
 };
 
-// O navegador dispara 'beforeinstallprompt' UMA única vez, logo após o
-// carregamento — em geral com a pessoa ainda no /login. Um listener registrado
-// só quando alguma tela monta chega tarde demais, e o botão "WebApp" caía
-// sempre nas instruções manuais mesmo onde o prompt nativo existia. Este
-// módulo é importado estaticamente pelo App, então este código roda no boot,
-// antes do primeiro render — a tempo de capturar o evento para qualquer tela.
-if (typeof window !== 'undefined' && !window.__firecheckPwaListenerRegistrado) {
-  window.__firecheckPwaListenerRegistrado = true;
-  window.addEventListener('beforeinstallprompt', (e) => {
-    // Sem o preventDefault o Chrome consome o evento na mini-barra dele e
-    // .prompt() deixa de funcionar depois.
-    e.preventDefault();
-    window.__firecheckPwaPrompt = e;
-  });
-}
-
 const setupPushNotifications = async (email) => {
   try {
     // Em simulação, o aparelho é o do administrador. Registrá-lo aqui gravava o
@@ -68,6 +52,14 @@ const setupPushNotifications = async (email) => {
       return;
     }
     if (Capacitor.isNativePlatform()) {
+      // Android: este build não tem o Firebase configurado (sem google-services.json).
+      // PushNotifications.register() lança IllegalStateException na thread nativa e o app
+      // inteiro fecha ao abrir — o try/catch do JavaScript não alcança (21/11/2026, 24 falhas
+      // no Play, POCO M6 Pro / Android 15). iPhone usa APNs e não passa por aqui.
+      if (Capacitor.getPlatform() === 'android') {
+        console.log('[Push] Android sem Firebase: registro de notificações ignorado.');
+        return;
+      }
       console.log('[Push] App nativo detectado, solicitando permissão...');
       PushNotifications.addListener('registration', async (token) => {
         console.log('[Push] Token recebido:', token.value?.substring(0, 30) + '...');
@@ -587,8 +579,14 @@ export default function EmployeeDashboard() {
     );
   }
 
+  // Com tarefa pendente, o que o funcionário veio fazer vem primeiro: checklists,
+  // depois ponto e compras; ocorrência/descarte e o convite do WebApp ficam no fim.
+  // (order do flexbox: sem pendência a ordem original continua.)
+  const priorizarTarefas = pendingChecklists.length > 0;
+  const ord = (n) => (priorizarTarefas ? { order: n } : {});
+
   return (
-    <div className="page-container" style={{ maxWidth: '600px' }}>
+    <div className="page-container" style={{ maxWidth: '600px', ...(priorizarTarefas ? { display: 'flex', flexDirection: 'column' } : {}) }}>
       {isImpersonating && (
         <div style={{
           backgroundColor: '#fef3c7',
@@ -676,7 +674,7 @@ export default function EmployeeDashboard() {
                onClick={() => navigate('/admin')} 
                className="btn animate-scale"
                style={{ 
-                 backgroundColor: '#2563eb', 
+                 backgroundColor: 'var(--ink)', 
                  padding: '8px 16px', 
                  borderRadius: '20px', 
                  border: 'none', 
@@ -687,13 +685,13 @@ export default function EmployeeDashboard() {
                  gap: '6px', 
                  fontSize: '0.85rem', 
                  fontWeight: 'bold',
-                 boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)'
+                 boxShadow: '0 4px 12px rgb(var(--info-rgb) / 0.3)'
                }}
              >
                <Settings size={16} /> Painel de Gestão
              </button>
            )}
-           <button onClick={() => fetchChecklists(userProfile, true)} style={{ background: 'rgba(59, 130, 246, 0.1)', padding: '8px 12px', borderRadius: '8px', border: '1px solid #3b82f6', color: '#3b82f6', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', fontWeight: 'bold' }}>
+           <button onClick={() => fetchChecklists(userProfile, true)} style={{ background: 'rgb(var(--info-rgb) / 0.1)', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--info)', color: 'var(--info)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', fontWeight: 'bold' }}>
               {isRefreshing ? <RefreshCw size={16} className="animate-spin" /> : <RefreshCw size={16} />}
               Atualizar
            </button>
@@ -703,8 +701,8 @@ export default function EmployeeDashboard() {
         </div>
       </header>
 
-      <div style={{ backgroundColor: 'var(--bg-color)', padding: '24px', borderRadius: '16px', marginBottom: '32px', display: 'flex', alignItems: 'center', gap: '16px', border: '1px solid var(--border-color)', flexWrap: 'wrap' }}>
-         <div style={{ backgroundColor: 'rgba(255, 69, 0, 0.1)', padding: '12px', borderRadius: '12px' }}>
+      <div style={{ backgroundColor: 'var(--bg-inset)', padding: '24px', borderRadius: '16px', marginBottom: '32px', display: 'flex', alignItems: 'center', gap: '16px', border: '1px solid var(--border-color)', flexWrap: 'wrap' }}>
+         <div style={{ backgroundColor: 'rgb(var(--primary-rgb) / 0.1)', padding: '12px', borderRadius: '12px' }}>
             <User size={24} color="var(--primary)" />
          </div>
          <div style={{ flex: '1 1 160px', minWidth: 0 }}>
@@ -716,8 +714,9 @@ export default function EmployeeDashboard() {
       </div>
 
       {/* BANNER WEBAPP + WHATSAPP — esconde se já está no app nativo ou se o usuário dispensou */}
-      {!Capacitor.isNativePlatform() && !bannerWebAppDismissed && (
+      {!Capacitor.isNativePlatform() && !bannerWebAppDismissed && lojaDoAparelho() && (
       <div style={{
+        ...ord(6),
         backgroundColor: 'var(--bg-card)',
         border: '1px solid var(--border-color)',
         borderRadius: '16px',
@@ -741,39 +740,14 @@ export default function EmployeeDashboard() {
             <Smartphone size={20} color="#fff" />
           </div>
           <div>
-            <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 'bold' }}>Acesse pelo celular!</h4>
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>{lojaDoAparelho() ? `Baixe o app FireCheck grátis na ${LOJAS[lojaDoAparelho()].nome}.` : 'Notificações via WhatsApp. Instale o webapp para acesso rápido.'}</p>
+            <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 'bold' }}>Use o app no celular</h4>
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>{`Baixe o app FireCheck grátis na ${LOJAS[lojaDoAparelho()].nome}.`}</p>
           </div>
         </div>
-        {lojaDoAparelho() ? (
-          <a href={LOJAS[lojaDoAparelho()].url} target="_blank" rel="noopener noreferrer" className="btn"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: 'var(--primary)', padding: '10px 14px', fontSize: '0.82rem', flexShrink: 0, textDecoration: 'none', color: '#fff' }}>
-            <Download size={16} /> Baixar app
-          </a>
-        ) : (
-        <button 
-          // Antes procurava [data-pwa-install] e chamava .click() nele — mas o
-          // atributo está numa <div>, não num botão, e o componente nem renderiza
-          // quando o banner foi dispensado. O clique não fazia absolutamente nada.
-          onClick={async () => {
-            const prompt = window.__firecheckPwaPrompt;
-            if (prompt) {
-              prompt.prompt();
-              const { outcome } = await prompt.userChoice;
-              if (outcome === 'accepted') window.__firecheckPwaPrompt = null;
-              return;
-            }
-            const ehIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-            alert(ehIOS
-              ? 'Para instalar no iPhone: toque no botão Compartilhar do Safari e escolha "Adicionar à Tela de Início".'
-              : 'Abra o menu do navegador e escolha "Instalar aplicativo" ou "Adicionar à tela inicial". Se a opção não aparecer, o app já está instalado neste aparelho.');
-          }}
-          className="btn" 
-          style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: 'var(--primary)', padding: '10px 14px', fontSize: '0.82rem', flexShrink: 0 }}
-        >
-          <Download size={16} /> WebApp
-        </button>
-        )}
+        <a href={LOJAS[lojaDoAparelho()].url} target="_blank" rel="noopener noreferrer" className="btn"
+          style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: 'var(--primary)', padding: '10px 14px', fontSize: '0.82rem', flexShrink: 0, textDecoration: 'none', color: '#fff' }}>
+          <Download size={16} /> Baixar app
+        </a>
       </div>
       )}
 
@@ -789,7 +763,7 @@ export default function EmployeeDashboard() {
           conhecer "a tela do funcionário" via exatamente o contrário do que
           existe de verdade. */}
       {(tela.tela_ocorrencia || tela.tela_descarte) && (
-      <section style={{ marginBottom: '32px' }}>
+      <section style={{ marginBottom: '32px', ...ord(4) }}>
         {isImpersonating && (
           <p style={{ margin: '0 0 8px 0', fontSize: '0.78rem', color: '#b45309', fontWeight: 'bold' }}>
             🧪 Em simulação: abra para ver o formulário. Nada aqui é gravado.
@@ -800,18 +774,18 @@ export default function EmployeeDashboard() {
           <button
             className="btn"
             onClick={() => { setTipoRegistro('ocorrencia'); setRegistroDescricao(''); setRegistroFoto(null); setRegistroItem(''); setRegistroQtd(''); setRegistroUnidade('un'); setRegistroValor(''); setRegistroMotivo(''); }}
-            style={{ padding: '16px', backgroundColor: '#f59e0b', border: 'none', color: '#fff', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '0.9rem' }}
+            style={{ padding: '16px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-card)', color: 'var(--text-main)', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '0.9rem' }}
           >
-            <AlertCircle size={20} /> Registrar Ocorrência
+            <AlertCircle size={20} color="#d97706" /> Registrar Ocorrência
           </button>
           )}
           {tela.tela_descarte && (
           <button
             className="btn"
             onClick={() => { setTipoRegistro('descarte'); setRegistroDescricao(''); setRegistroFoto(null); setRegistroItem(''); setRegistroQtd(''); setRegistroUnidade('un'); setRegistroValor(''); setRegistroMotivo(''); carregarItensFirehub(); }}
-            style={{ padding: '16px', backgroundColor: '#0f766e', border: 'none', color: '#fff', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '0.9rem' }}
+            style={{ padding: '16px', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-card)', color: 'var(--text-main)', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', fontSize: '0.9rem' }}
           >
-            <Package size={20} /> Registrar Descarte
+            <Package size={20} color="#0f766e" /> Registrar Descarte
           </button>
           )}
         </div>
@@ -819,11 +793,11 @@ export default function EmployeeDashboard() {
       )}
 
       {hasPonto && tela.tela_ponto && (
-        <section style={{ marginBottom: '32px' }}>
+        <section style={{ marginBottom: '32px', ...ord(2) }}>
           <h4 style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '16px', textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Clock size={16} /> Meu Ponto (Hoje)
           </h4>
-          <div className="card" style={{ padding: '24px', textAlign: 'center', border: '1px solid #3b82f6' }}>
+          <div className="card" style={{ padding: '24px', textAlign: 'center', border: '1px solid var(--info)' }}>
             {mySchedule && (() => {
               let wd = null;
               try {
@@ -885,7 +859,7 @@ export default function EmployeeDashboard() {
               onClick={() => { if(!isImpersonating) navigate('/ponto'); }} 
               disabled={isImpersonating}
               className="btn" 
-              style={{ width: '100%', padding: '16px', fontSize: '1.1rem', backgroundColor: '#3b82f6', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', opacity: isImpersonating ? 0.5 : 1, cursor: isImpersonating ? 'not-allowed' : 'pointer' }}
+              style={{ width: '100%', padding: '16px', fontSize: '1.1rem', backgroundColor: 'var(--ink)', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', opacity: isImpersonating ? 0.5 : 1, cursor: isImpersonating ? 'not-allowed' : 'pointer' }}
             >
               <Smartphone size={20} /> Registrar Ponto com IA
             </button>
@@ -893,7 +867,7 @@ export default function EmployeeDashboard() {
               <p style={{ textAlign: 'center', marginTop: '8px', fontSize: '0.8rem', color: '#f59e0b', fontWeight: 'bold' }}>🔒 Somente visualização</p>
             )}
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-              <ShieldCheck size={12} color="#3b82f6" /> GPS e Câmera obrigatórios
+              <ShieldCheck size={12} color="var(--info)" /> GPS e Câmera obrigatórios
             </p>
           </div>
         </section>
@@ -941,10 +915,10 @@ export default function EmployeeDashboard() {
               const { percent, isStarted } = getDraftProgress('vehicle', vehicle.id);
               
               return (
-                <div key={vehicle.id} className="card animate-scale" style={{ padding: '16px 20px', borderLeft: completed ? '4px solid var(--success)' : (isStarted ? '4px solid #3b82f6' : (pending ? '4px solid var(--primary)' : '4px solid var(--border-color)')) }}>
+                <div key={vehicle.id} className="card animate-scale" style={{ padding: '16px 20px', borderLeft: completed ? '4px solid var(--success)' : (isStarted ? '4px solid var(--info)' : (pending ? '4px solid var(--primary)' : '4px solid var(--border-color)')) }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
                     <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-                      <div style={{ width: '48px', height: '48px', borderRadius: '8px', overflow: 'hidden', backgroundColor: 'rgba(255, 77, 0, 0.05)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <div style={{ width: '48px', height: '48px', borderRadius: '8px', overflow: 'hidden', backgroundColor: 'rgb(var(--primary-rgb) / 0.05)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                         {vehicle.photo_url ? (
                           <img src={vehicle.photo_url} alt={vehicle.model} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         ) : (
@@ -954,7 +928,7 @@ export default function EmployeeDashboard() {
                       <div>
                         <h3 style={{ fontSize: '1rem', margin: '0 0 4px 0' }}>{vehicle.brand} {vehicle.model}</h3>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span className="badge" style={{ backgroundColor: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--border-color)', padding: '1px 6px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>
+                          <span className="badge" style={{ backgroundColor: 'var(--bg-inset)', color: 'var(--text-main)', border: '1px solid var(--border-color)', padding: '1px 6px', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 'bold' }}>
                             {vehicle.plate}
                           </span>
                           {completed ? (
@@ -962,7 +936,7 @@ export default function EmployeeDashboard() {
                               ✓ Concluído hoje por {vehicle.completed_by || 'você'}
                             </span>
                           ) : isStarted ? (
-                            <span style={{ fontSize: '0.78rem', color: '#3b82f6', fontWeight: 'bold' }}>
+                            <span style={{ fontSize: '0.78rem', color: 'var(--info)', fontWeight: 'bold' }}>
                               🕒 Vistoria em andamento ({percent}%)
                             </span>
                           ) : pending ? (
@@ -980,7 +954,7 @@ export default function EmployeeDashboard() {
                     
                     {!completed && (
                       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-                        <button className="btn" style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? '#3b82f6' : (isImpersonating ? '#f59e0b' : 'var(--primary)'), cursor: 'pointer' }} onClick={() => navigate(`/execucao/veiculo/${vehicle.id}`)}>
+                        <button className="btn" style={{ padding: '8px 16px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? 'var(--ink)' : (isImpersonating ? '#f59e0b' : 'var(--primary)'), cursor: 'pointer' }} onClick={() => navigate(`/execucao/veiculo/${vehicle.id}`)}>
                           {isStarted ? 'Continuar Vistoria' : (isImpersonating ? '🧪 Testar Vistoria' : 'Iniciar Vistoria')} <ArrowRight size={14} />
                         </button>
                       </div>
@@ -1018,7 +992,7 @@ export default function EmployeeDashboard() {
         if (!tela.tela_compras || pendingShopping.length === 0) return null;
 
         return (
-          <section style={{ marginBottom: '32px' }}>
+          <section style={{ marginBottom: '32px', ...ord(3) }}>
             <h4 style={{ fontSize: '0.9rem', color: 'var(--primary)', marginBottom: '16px', textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 'bold' }}>
               <ShoppingCart size={18} color="var(--primary)" /> Listas de Compras ({pendingShopping.length})
             </h4>
@@ -1032,10 +1006,10 @@ export default function EmployeeDashboard() {
                     style={{
                       padding: '18px 20px',
                       cursor: 'pointer',
-                      borderLeft: isStarted ? '4px solid #3b82f6' : '4px solid #06b6d4',
+                      borderLeft: isStarted ? '4px solid var(--info)' : '4px solid var(--info)',
                       backgroundColor: '#ffffff',
                       borderRadius: '16px',
-                      boxShadow: '0 4px 12px rgba(6, 182, 212, 0.08)',
+                      boxShadow: '0 4px 12px rgb(var(--info-rgb) / 0.08)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '16px',
@@ -1045,7 +1019,7 @@ export default function EmployeeDashboard() {
                     onClick={() => navigate(`/execucao/compras/${list.id}`)}
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: '60px', paddingRight: '12px', borderRight: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: isStarted ? '#3b82f6' : '#0891b2' }}>
+                      <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: isStarted ? 'var(--info)' : 'var(--info)' }}>
                         {isStarted ? `${percent}%` : 'COMPRA'}
                       </span>
                       <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 'bold' }}>
@@ -1059,7 +1033,7 @@ export default function EmployeeDashboard() {
                           {list.title}
                         </h3>
                         {isStarted && (
-                          <span style={{ fontSize: '0.7rem', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '2px 8px', borderRadius: '10px', fontWeight: 'bold' }}>
+                          <span style={{ fontSize: '0.7rem', backgroundColor: 'rgb(var(--info-rgb) / 0.1)', color: 'var(--info)', border: '1px solid rgb(var(--info-rgb) / 0.3)', padding: '2px 8px', borderRadius: '10px', fontWeight: 'bold' }}>
                             🕒 Em andamento
                           </span>
                         )}
@@ -1072,7 +1046,7 @@ export default function EmployeeDashboard() {
                       
                       <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                          <Package size={14} color="#0891b2" />
+                          <Package size={14} color="var(--info)" />
                           {isStarted ? `${doneCount} de ${totalCount} conferidos` : `${list.item_count || 0} itens para conferir estoque`}
                         </span>
                         {parseInt(list.below_min_count) > 0 && (
@@ -1085,7 +1059,7 @@ export default function EmployeeDashboard() {
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                      <button className="btn" style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? '#3b82f6' : (isImpersonating ? '#f59e0b' : '#0891b2'), border: 'none', color: 'white', borderRadius: '20px', cursor: 'pointer' }}>
+                      <button className="btn" style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? 'var(--ink)' : (isImpersonating ? '#f59e0b' : 'var(--info)'), border: 'none', color: 'white', borderRadius: '20px', cursor: 'pointer' }}>
                         <Play size={12} fill="white" /> {isStarted ? 'Continuar' : (isImpersonating ? 'Testar' : 'Preencher')}
                       </button>
                     </div>
@@ -1100,8 +1074,8 @@ export default function EmployeeDashboard() {
       {/* 📦 CONTROLE DE ESTOQUE — só com a permissão ligada pelo gestor */}
       {podeEstoque && shoppingLists.length > 0 && (
         <section style={{ marginBottom: '32px' }}>
-          <h4 style={{ fontSize: '0.9rem', color: '#0891b2', marginBottom: '16px', textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 'bold' }}>
-            <Package size={18} color="#0891b2" /> Controle de Estoque
+          <h4 style={{ fontSize: '0.9rem', color: 'var(--info)', marginBottom: '16px', textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 'bold' }}>
+            <Package size={18} color="var(--info)" /> Controle de Estoque
           </h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {shoppingLists.map(list => (
@@ -1117,7 +1091,7 @@ export default function EmployeeDashboard() {
                     {Number(list.below_min_count) > 0 ? `${list.below_min_count} abaixo do mínimo · ` : ''}{list.item_count || 0} itens
                   </span>
                 </span>
-                <span style={{ padding: '8px 14px', fontSize: '0.8rem', fontWeight: 'bold', backgroundColor: '#0891b2', color: 'white', borderRadius: '20px', whiteSpace: 'nowrap' }}>
+                <span style={{ padding: '8px 14px', fontSize: '0.8rem', fontWeight: 'bold', backgroundColor: 'var(--ink)', color: 'white', borderRadius: '20px', whiteSpace: 'nowrap' }}>
                   Entradas e saídas
                 </span>
               </button>
@@ -1131,7 +1105,7 @@ export default function EmployeeDashboard() {
       )}
 
       {tela.tela_checklists && (
-      <section style={{ marginBottom: '32px' }}>
+      <section style={{ marginBottom: '32px', ...ord(1) }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
           <h4 style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <ClipboardList size={16} /> Checklists Pendentes ({pendingChecklists.length})
@@ -1155,7 +1129,7 @@ export default function EmployeeDashboard() {
                 fontWeight: '600',
                 borderRadius: '8px',
                 border: sortAlphabetical ? '1px solid var(--primary)' : '1px solid var(--border-color)',
-                backgroundColor: sortAlphabetical ? 'rgba(255, 69, 0, 0.08)' : 'var(--bg-card)',
+                backgroundColor: sortAlphabetical ? 'rgb(var(--primary-rgb) / 0.08)' : 'var(--bg-card)',
                 color: sortAlphabetical ? 'var(--primary)' : 'var(--text-muted)',
                 cursor: 'pointer',
                 transition: 'all 0.2s ease',
@@ -1177,7 +1151,7 @@ export default function EmployeeDashboard() {
                 style={{ 
                   padding: '16px 20px', 
                   cursor: 'pointer', 
-                  borderLeft: isStarted ? '4px solid #3b82f6' : (isImpersonating ? '4px solid #f59e0b' : '4px solid #f97316'), 
+                  borderLeft: isStarted ? '4px solid var(--info)' : (isImpersonating ? '4px solid #f59e0b' : '4px solid var(--primary)'), 
                   backgroundColor: '#ffffff',
                   borderRadius: '16px',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
@@ -1194,7 +1168,7 @@ export default function EmployeeDashboard() {
               >
                 {/* Left Indicator - Recurrence/Time */}
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minWidth: '60px', paddingRight: '12px', borderRight: '1px solid var(--border-color)' }}>
-                  <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: isStarted ? '#3b82f6' : (isImpersonating ? '#d97706' : '#0f172a') }}>
+                  <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: isStarted ? 'var(--info)' : (isImpersonating ? '#d97706' : '#0f172a') }}>
                     {isStarted ? `${percent}%` : 'HOJE'}
                   </span>
                   <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 'bold', letterSpacing: '0.5px' }}>
@@ -1209,7 +1183,7 @@ export default function EmployeeDashboard() {
                       {checklist.title}
                     </h3>
                     {isStarted && (
-                      <span style={{ fontSize: '0.7rem', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '2px 8px', borderRadius: '10px', fontWeight: 'bold' }}>
+                      <span style={{ fontSize: '0.7rem', backgroundColor: 'rgb(var(--info-rgb) / 0.1)', color: 'var(--info)', border: '1px solid rgb(var(--info-rgb) / 0.3)', padding: '2px 8px', borderRadius: '10px', fontWeight: 'bold' }}>
                         🕒 Em andamento
                       </span>
                     )}
@@ -1223,9 +1197,9 @@ export default function EmployeeDashboard() {
                   {/* Progress Bar (Dynamic %) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <div style={{ flex: 1, height: '6px', backgroundColor: '#e2e8f0', borderRadius: '3px', overflow: 'hidden' }}>
-                      <div style={{ width: `${percent}%`, height: '100%', backgroundColor: isStarted ? '#3b82f6' : (isImpersonating ? '#f59e0b' : '#f97316'), transition: 'width 0.3s ease' }}></div>
+                      <div style={{ width: `${percent}%`, height: '100%', backgroundColor: isStarted ? 'var(--ink)' : (isImpersonating ? '#f59e0b' : 'var(--primary)'), transition: 'width 0.3s ease' }}></div>
                     </div>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: isStarted ? '#3b82f6' : 'var(--text-muted)' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: isStarted ? 'var(--info)' : 'var(--text-muted)' }}>
                       {isStarted ? `${percent}% (${doneCount}/${totalCount})` : '0%'}
                     </span>
                   </div>
@@ -1245,7 +1219,7 @@ export default function EmployeeDashboard() {
 
                 {/* Right Action */}
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                  <button className="btn" style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? '#3b82f6' : (isImpersonating ? '#f59e0b' : '#0f172a'), border: 'none', color: 'white', borderRadius: '20px', cursor: 'pointer' }}>
+                  <button className="btn" style={{ padding: '8px 16px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: isStarted ? 'var(--ink)' : (isImpersonating ? '#f59e0b' : '#0f172a'), border: 'none', color: 'white', borderRadius: '20px', cursor: 'pointer' }}>
                     <Play size={12} fill="white" /> {isStarted ? 'Continuar' : (isImpersonating ? 'Testar' : 'Iniciar')}
                   </button>
                 </div>
@@ -1262,7 +1236,7 @@ export default function EmployeeDashboard() {
       )}
 
       {tela.tela_checklists && completedChecklists.length > 0 && (
-        <section>
+        <section style={ord(5)}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
             <h4 style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0, textTransform: 'uppercase', letterSpacing: '1px', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <CheckCircle size={16} /> Concluídos Hoje ({completedChecklists.length})
@@ -1286,7 +1260,7 @@ export default function EmployeeDashboard() {
                   fontWeight: '600',
                   borderRadius: '8px',
                   border: sortAlphabetical ? '1px solid var(--primary)' : '1px solid var(--border-color)',
-                  backgroundColor: sortAlphabetical ? 'rgba(255, 69, 0, 0.08)' : 'var(--bg-card)',
+                  backgroundColor: sortAlphabetical ? 'rgb(var(--primary-rgb) / 0.08)' : 'var(--bg-card)',
                   color: sortAlphabetical ? 'var(--primary)' : 'var(--text-muted)',
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -1493,7 +1467,7 @@ export default function EmployeeDashboard() {
         </div>
       )}
 
-      <footer style={{ marginTop: '48px', textAlign: 'center', padding: '24px', borderTop: '1px solid var(--border-color)' }}>
+      <footer style={{ marginTop: '48px', textAlign: 'center', padding: '24px', borderTop: '1px solid var(--border-color)', ...ord(9) }}>
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>FireCheck v1.0 • Sistema de Auditoria em Tempo Real</p>
       </footer>
     </div>

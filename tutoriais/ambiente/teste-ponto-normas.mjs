@@ -9,7 +9,7 @@
 process.env.TZ = 'UTC';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
-import { marcacaoTipo7 } from '../../api/_ponto-legal.js';
+import { marcacaoTipo7, feriadosNacionais } from '../../api/_ponto-legal.js';
 
 const n = Number(process.argv[2] || 15);
 const BASE = `http://127.0.0.1:${3170 + n}`;
@@ -91,7 +91,9 @@ const orig = await linhaDe(b2.id);
 confere('a original continua lá, igual, marcada como desconsiderada', orig.desconsiderada === true && orig.hash === l2.hash && orig.desconsiderada_motivo === 'Bateu atrasado, saiu 18:05' && orig.desconsiderada_por === emailDono);
 r = await api(`/api/ponto?store=${encodeURIComponent(LOJA)}&month=${new Date().toISOString().slice(0, 7)}`, { token: tDono });
 const lista = Array.isArray(r.dados) ? r.dados : [];
-confere('lista da loja: sem a desconsiderada', !lista.some((x) => x.id === b2.id) && lista.some((x) => x.id === corrigida?.id), `${lista.length}`);
+// A corrigida foi para 28/10 (data fixa): está na lista de outubro, não na do mês corrente.
+const deOutubro = (await api(`/api/ponto?store=${encodeURIComponent(LOJA)}&month=2026-10`, { token: tDono })).dados;
+confere('lista da loja: sem a desconsiderada', !lista.some((x) => x.id === b2.id) && Array.isArray(deOutubro) && deOutubro.some((x) => x.id === corrigida?.id), `${lista.length}`);
 r = await api(`/api/ponto?store=${encodeURIComponent(LOJA)}&month=${new Date().toISOString().slice(0, 7)}&todas=1`, { token: tDono });
 confere('lista com ?todas=1: a desconsiderada aparece', Array.isArray(r.dados) && r.dados.some((x) => x.id === b2.id));
 r = await api(`/api/ponto/record?id=${b1.id}&motivo=${encodeURIComponent('Bateu no lugar da colega')}`, { token: tDono, metodo: 'DELETE' });
@@ -203,7 +205,10 @@ const d = Object.fromEntries((caio?.dias || []).map((x) => [x.data, x]));
 confere('12/10 (N. Sra. Aparecida) sem lançar nada: feriado, não falta', d['2026-10-12']?.feriado_nome === 'Nossa Senhora Aparecida' && !d['2026-10-12']?.falta, JSON.stringify(d['2026-10-12'] || {}).slice(0, 120));
 confere('13/10: variações de 3, 2 e 4 min (até 5 cada, 9 no dia) = saldo 0', d['2026-10-13']?.saldo_min === 0, `${d['2026-10-13']?.saldo_min}`);
 confere('14/10: 3 h extras a 50% e alerta de mais de 2 h', d['2026-10-14']?.extra50_min === 180 && d['2026-10-14']?.acima_do_limite_de_extra === true, `${d['2026-10-14']?.extra50_min}`);
-confere('15/10: 8 h direto = 1 h de intervalo suprimido; 10 h de descanso = faltou 1 h', d['2026-10-15']?.intervalo_suprimido_min === 60 && d['2026-10-15']?.interjornada_faltou_min === 60, `${d['2026-10-15']?.intervalo_suprimido_min} ${d['2026-10-15']?.interjornada_faltou_min}`);
+// Um par só (06–14) cobrindo o almoço da escala: o intervalo é pré-assinalado
+// (CLT art. 74 §2º, regra que já vale em produção) — sai do trabalhado e não é
+// "suprimido". O descanso entre jornadas continua conferido.
+confere('15/10: 8 h direto com o almoço da escala presumido (7 h, sem supressão); 10 h de descanso = faltou 1 h', d['2026-10-15']?.intervalo_suprimido_min === 0 && d['2026-10-15']?.trabalhado_min === 420 && d['2026-10-15']?.interjornada_faltou_min === 60, `${d['2026-10-15']?.intervalo_suprimido_min} ${d['2026-10-15']?.trabalhado_min} ${d['2026-10-15']?.interjornada_faltou_min}`);
 confere('16/10: falta (e o DSR da semana perdido)', d['2026-10-16']?.falta === true && caio?.totais?.dsr_perdidos === 1, `${caio?.totais?.dsr_perdidos}`);
 confere('18/10 (domingo de descanso): 4 h a 100%', d['2026-10-18']?.extra100_min === 240, `${d['2026-10-18']?.extra100_min}`);
 confere('totais: 180 a 50%, 240 a 100%', caio?.totais?.extra50_min === 180 && caio?.totais?.extra100_min === 240, JSON.stringify(caio?.totais || {}).slice(0, 200));
@@ -258,12 +263,19 @@ const idDavi = await criar(`davi-${RODADA}@teste.local`, 'Davi Rocha', 'funciona
 const marcarDavi = (quando, type) => banco.query(
   `INSERT INTO ponto_records (user_id, user_name, store, type, timestamp, marcado_em, fonte) VALUES ($1, 'Davi Rocha', $2, $3, $4::timestamp, ($4::timestamp AT TIME ZONE 'America/Sao_Paulo'), 'O')`,
   [idDavi, LOJA, type, quando]);
-for (const [h, t] of [['08:00', 'entrada'], ['12:00', 'saida'], ['13:00', 'entrada'], ['19:00', 'saida']]) await marcarDavi(`2026-03-02T${h}:00`, t);
+// O crédito fica 7 meses atrás (dentro da janela que a apuração olha, prazo + 1
+// mês), num dia útil sem feriado: antes era 02/03 fixo e saiu da janela em dezembro.
+const somarMesesTeste = (iso, meses) => { const [a, m, dd] = iso.split('-').map(Number); return new Date(Date.UTC(a, m - 1 + meses, dd)).toISOString().slice(0, 10); };
+let diaDavi = somarMesesTeste(`${hojeSP.slice(0, 7)}-08`, -7);
+const feriadosTeste = new Set([...feriadosNacionais(Number(diaDavi.slice(0, 4)))].map((f) => f.data));
+while ([0, 6].includes(new Date(`${diaDavi}T12:00:00Z`).getUTCDay()) || feriadosTeste.has(diaDavi)) diaDavi = new Date(Date.parse(`${diaDavi}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+const venceDavi = somarMesesTeste(diaDavi, 6);
+for (const [h, t] of [['08:00', 'entrada'], ['12:00', 'saida'], ['13:00', 'entrada'], ['19:00', 'saida']]) await marcarDavi(`${diaDavi}T${h}:00`, t);
 // Afastado (atestado) do dia seguinte até hoje: nenhuma falta come o crédito.
-await banco.query(`INSERT INTO ponto_abonos (store, user_id, user_name, tipo, data, data_fim, observacao, criado_por) VALUES ($1, $2, 'Davi Rocha', 'atestado', '2026-03-03', $3, 'teste', 'teste')`, [LOJA, idDavi, hojeSP]);
+await banco.query(`INSERT INTO ponto_abonos (store, user_id, user_name, tipo, data, data_fim, observacao, criado_por) VALUES ($1, $2, 'Davi Rocha', 'atestado', ($3::date + 1), $4, 'teste', 'teste')`, [LOJA, idDavi, diaDavi, hojeSP]);
 r = await api(`/api/ponto/banco-prazo?userId=${idDavi}`, { token: tDono });
 const pzDavi = r.dados?.funcionarios?.find((x) => x.user_id === idDavi);
-confere('2 h no banco em 02/03 não compensadas: venceram em 02/09 (pagar como extra)', r.status === 200 && pzDavi?.vencidas_min === 120 && pzDavi?.vencidas?.[0]?.venceu_em === '2026-09-02' && pzDavi?.saldo_min === 0, JSON.stringify(pzDavi || r.dados).slice(0, 200));
+confere(`2 h no banco em ${diaDavi} não compensadas: venceram em ${venceDavi} (pagar como extra)`, r.status === 200 && pzDavi?.vencidas_min === 120 && pzDavi?.vencidas?.[0]?.venceu_em === venceDavi && pzDavi?.saldo_min === 0, JSON.stringify(pzDavi || r.dados).slice(0, 200));
 r = await api('/api/ponto/banco-prazo', { token: tAna });
 confere('funcionária vê só o próprio prazo', r.status === 200 && (r.dados?.funcionarios || []).every((x) => x.user_id === idAna), `${r.status}`);
 r = await api('/api/ponto/link-de-download', { token: tAna, metodo: 'POST', corpo: { caminho: `/api/ponto/comprovante?id=${b2.id}` } });

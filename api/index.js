@@ -1,12 +1,15 @@
 import pkg from 'pg';
+import { lerAtribuidos, novosAtribuidos, textoDaAtribuicao } from './_aviso-atribuicao.js';
 const { Pool } = pkg;
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import admin, { uploadImage } from './firebase-admin.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
+import { inicioDaJanela, janelaDiasValida } from './_janela-do-checklist.js';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
 import { marcacaoTipo7, coletorDaBatida, digitos, apurarDia, feriadosNacionais, montarAfd, montarAej, nomeDoAfd, cpfValido, cnpjValido, dh as dhDoLeiaute, dia as diaNoFuso, prazoDoBanco } from './_ponto-legal.js';
+import { TIPOS_DE_ABONO, tipoParaNovoAbono, minutosAbonadosDoLancamento } from './ponto-abonos.js';
 
 // ── Segurança: Connection string via env var (NUNCA hardcoded) ──
 const pool = new Pool({
@@ -211,6 +214,13 @@ function origemDaRequisicao(req) {
   return (req.socket && req.socket.remoteAddress) || 'desconhecida';
 }
 
+// IP gravado nas rotas públicas de métrica (/api/ping, track-*). O cabeçalho é do
+// cliente: guarda só o primeiro endereço e no máximo 64 caracteres, para a tabela
+// não receber texto arbitrário.
+function ipDoVisitante(req) {
+  return String(req.headers['x-forwarded-for'] || (req.socket && req.socket.remoteAddress) || 'unknown').split(',')[0].trim().slice(0, 64) || 'unknown';
+}
+
 function clearLoginFailures(key) {
   loginAttempts.delete(key);
 }
@@ -274,6 +284,72 @@ function trialExpirado(conta) {
 // de mensagem que se bloqueia e denuncia, e foi assim que o número de aviso
 // do FireCheck caiu em setembro de 2026. Regra do dono: acabou o teste e não
 // pagou, nenhuma mensagem.
+// O checklist cai HOJE (dia de São Paulo)? Mesma regra da lista de hoje do
+// funcionário (rota /api/checklists, filtro de hoje), para o cron de atraso
+// cobrar só o que o funcionário está vendo: dias escolhidos; semanal pelo dia
+// da semana da data de referência; mensal, trimestral e semestral pelo dia do
+// mês. Sem data de referência, a lista mostra todo dia, e aqui também.
+// Único: só na data marcada (a lista o mantém nos dias seguintes até ser
+// feito, mas o atraso já foi avisado no dia).
+function checklistCaiHoje(cl, hojeISO, diaSemanaHoje) {
+  const [hAno, hMes, hDia] = hojeISO.split('-').map(Number);
+  const iso = String(cl.scheduled_date || '').slice(0, 10);
+  const ancora = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
+  const rec = cl.recurrence;
+  if (rec === 'weekdays') {
+    let dias = [];
+    try { dias = typeof cl.weekdays === 'string' ? JSON.parse(cl.weekdays || '[]') : (cl.weekdays || []); } catch (e) { dias = []; }
+    return !(Array.isArray(dias) && dias.length > 0 && !dias.includes(diaSemanaHoje));
+  }
+  if (['weekly', 'monthly', 'quarterly', 'semiannual'].includes(rec)) {
+    if (!ancora) return true;
+    const [aAno, aMes, aDia] = ancora.split('-').map(Number);
+    if (rec === 'weekly') {
+      return new Date(Date.UTC(aAno, aMes - 1, aDia)).getUTCDay() === new Date(Date.UTC(hAno, hMes - 1, hDia)).getUTCDay();
+    }
+    const ultimoDiaDoMes = new Date(Date.UTC(hAno, hMes, 0)).getUTCDate();
+    if (hDia !== Math.min(aDia, ultimoDiaDoMes)) return false;
+    const aCada = rec === 'quarterly' ? 3 : rec === 'semiannual' ? 6 : 1;
+    const mesesDesde = (hAno * 12 + hMes) - (aAno * 12 + aMes);
+    return !(aCada > 1 && (mesesDesde < 0 || mesesDesde % aCada !== 0));
+  }
+  if (rec === 'unico' || !rec) return ancora === hojeISO;
+  return true;
+}
+
+// A hora limite do checklist: a mais cedo entre as tarefas (campo "Hora
+// Limite"; tarefa com notifyDelay desligado não conta) ou o "HH:MM" antigo em
+// scheduled_date. O funcionário envia o checklist inteiro de uma vez, então a
+// primeira hora vencida sem envio já é o atraso. null quando não há hora.
+// Quanto tempo depois da hora limite o cron de atraso ainda avisa (ver o cron).
+const JANELA_DO_ATRASO_DO_CHECKLIST_MIN = 120;
+function horaLimiteDoChecklist(cl) {
+  let tarefas = cl.tasks;
+  if (typeof tarefas === 'string') { try { tarefas = JSON.parse(tarefas); } catch (e) { tarefas = []; } }
+  const candidatas = (Array.isArray(tarefas) ? tarefas : [])
+    .filter(t => t && t.notifyDelay !== false)
+    .map(t => ({ hora: String(t.timeLimit || ''), tarefa: String(t.text || '').trim() }));
+  candidatas.push({ hora: String(cl.scheduled_date || ''), tarefa: '' });
+  let melhor = null;
+  for (const c of candidatas) {
+    const m = c.hora.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) continue;
+    const minutos = Number(m[1]) * 60 + Number(m[2]);
+    if (minutos >= 24 * 60) continue;
+    if (!melhor || minutos < melhor.minutos) melhor = { minutos, hora: `${m[1].padStart(2, '0')}:${m[2]}`, tarefa: c.tarefa };
+  }
+  return melhor;
+}
+
+// O fuso da loja vem de um campo de texto livre (PUT /api/users). Um valor que o
+// Intl não conhece ("Brasil", "GMT-3") faz toLocaleTimeString lançar RangeError:
+// a batida do ponto da loja dava 500 e o cron de ausência caía no catch geral,
+// sem avisar as lojas seguintes. Valor inválido vira o fuso de São Paulo.
+function fusoDaLoja(tz) {
+  if (!tz) return 'America/Sao_Paulo';
+  try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return tz; } catch { return 'America/Sao_Paulo'; }
+}
+
 function contaEmDia(conta) {
   if (!conta) return false;
   if (conta.status === 'blocked' || conta.status === 'pending') return false;
@@ -367,10 +443,12 @@ async function autenticarComLojaAtual(req) {
   if (!authUser || !authUser.id) return authUser;
   try {
     const { rows } = await pool.query(
-      `SELECT u.store, u.password_changed_at, u.role, d.cobranca_firehub, d.status AS status_do_dono, d.firehub_sincronizado_em
+      `SELECT u.store, u.password_changed_at, u.role, u.status, u.created_at, u.expiration_date, u.trial_ends_at,
+              d.cobranca_firehub, d.status AS status_do_dono, d.firehub_sincronizado_em,
+              d.created_at AS dono_created_at, d.expiration_date AS dono_expiration_date, d.trial_ends_at AS dono_trial_ends_at
          FROM users u
          LEFT JOIN LATERAL (
-           SELECT cobranca_firehub, status, firehub_sincronizado_em FROM users d
+           SELECT cobranca_firehub, status, firehub_sincronizado_em, created_at, expiration_date, trial_ends_at FROM users d
             WHERE LOWER(TRIM(d.store)) = LOWER(TRIM(u.store)) AND d.role = 'admin' LIMIT 1
          ) d ON TRUE
         WHERE u.id = $1`,
@@ -405,7 +483,29 @@ async function autenticarComLojaAtual(req) {
       if (status === 'blocked') return null;
     }
 
-    if (rows[0].store) return { ...authUser, store: rows[0].store };
+    // ── Conta bloqueada, pendente ou vencida: a sessão cai na hora ──────────
+    // A régua é a do login (contaEmDia), mas o login só roda uma vez: o token
+    // vale sete dias, e loja bloqueada por chargeback, cancelada ou com o teste
+    // ou plano vencidos continuava operando até ele expirar. O dono é julgado
+    // pela própria ficha; gestor e funcionário herdam a situação do dono, como
+    // no login. O master não tem plano. Conta paga pelo FireHub só cai por
+    // 'blocked' (acima): quem manda no vencimento dela é o FireHub, e as datas
+    // lidas aqui podem estar atrasadas em relação à última sincronização.
+    if (rows[0].role !== 'master' && rows[0].cobranca_firehub !== true) {
+      const julgada = rows[0].role === 'admin'
+        ? rows[0]
+        : (rows[0].store ? {
+            status: rows[0].status_do_dono, created_at: rows[0].dono_created_at,
+            expiration_date: rows[0].dono_expiration_date, trial_ends_at: rows[0].dono_trial_ends_at,
+          } : null);
+      // Sem dono encontrado (loja só do master, por exemplo) não há o que cobrar.
+      if (julgada && julgada.status !== undefined && julgada.status !== null && !contaEmDia(julgada)) return null;
+    }
+
+    // O papel vem do BANCO, não do token: gestor rebaixado a funcionário (ou
+    // funcionário promovido) vale na hora, e não daqui a sete dias.
+    if (rows[0].store) return { ...authUser, role: rows[0].role, store: rows[0].store };
+    return { ...authUser, role: rows[0].role };
   } catch (e) {
     // Banco fora do ar não pode transformar uma requisição legítima em 401: sem
     // resposta, o token segue valendo o que já dizia.
@@ -467,14 +567,15 @@ function autorizarChamadaInterna(req, res) {
 // pelo cron, que varre o que ficou para trás. Exigir só o segredo de cron aqui
 // mataria a auditoria imediata: a foto seria enviada e o feedback nunca viria.
 //
-// Devolve true se qualquer um dos dois se identificou. Não responde nada quando
-// aceita; quando recusa, já respondeu 401.
+// Devolve `true` se foi o agendador (segredo de cron) e o OBJETO do usuário se foi
+// uma sessão: quem precisa limitar à loja dele usa o objeto. Não responde nada
+// quando aceita; quando recusa, já respondeu 401.
 async function autorizarUsuarioOuInterno(req, res) {
   const esperado = process.env.CRON_SECRET;
   const enviado = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '') || req.headers['x-cron-secret'] || '';
   if (esperado && comparaSegredo(String(enviado), esperado)) return true;
   const usuario = await autenticarComLojaAtual(req);
-  if (usuario) return true;
+  if (usuario) return usuario;
   res.status(401).json({ error: 'Token inválido ou ausente.' });
   return false;
 }
@@ -535,6 +636,8 @@ const PLAN_LIMITS = {
   // checklists. Sem estas chaves, uma conta nesses planos caía no padrão de 300
   // e o cliente batia num limite que nunca lhe foi anunciado.
   'checklists_mensal': ILIMITADO, 'checklists_anual': ILIMITADO,
+  // Plano de entrada: até 10 colaboradores (R$ 67/mês), mesmos recursos.
+  'checklists10_mensal': ILIMITADO, 'checklists10_anual': ILIMITADO,
   'combo_mensal': ILIMITADO, 'combo_anual': ILIMITADO,
   // "Só Ponto Eletrônico" não vende checklists ilimitados: o cliente compra o
   // módulo de ponto. Mantém a cota básica, que é o que o webhook de fato concede.
@@ -560,11 +663,13 @@ function getPlanLimit(plan) {
 // Estes números são os da página de vendas, e o produto não pode entregar
 // menos do que anuncia:
 //
+//   Só Checklists 10 R$ 67/mês                 — até 10 colaboradores
 //   Só Checklists    R$ 149/mês ou 12x R$ 97   — até 30 colaboradores
 //   Combo Tudo em 1  R$ 197/mês ou 12x R$ 167  — até 50 (bônus)
 //   Só Ponto         R$ 149/mês ou 12x R$ 97   — até 30 colaboradores
 //
 const COLABORADORES_POR_PLANO = {
+  'checklists10_mensal': 10, 'checklists10_anual': 10,
   'checklists_mensal': 30, 'checklists_anual': 30,
   'combo_mensal': 50, 'combo_anual': 50,
   'ponto_mensal': 30, 'ponto_anual': 30,
@@ -929,6 +1034,43 @@ async function avisarEstoqueAbaixoDoMinimo(store, item, saldo, usuario) {
   }
 }
 
+/** O liga/desliga do aviso de tarefa mora no dono, como a conexão. Ligado por padrão. */
+let colunaDoAvisoPronta = false;
+async function garantirColunaDoAvisoDeTarefa() {
+  if (colunaDoAvisoPronta) return;
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_aviso_atribuicao BOOLEAN DEFAULT TRUE');
+  colunaDoAvisoPronta = true;
+}
+async function avisoDeTarefaLigado(donoId) {
+  await garantirColunaDoAvisoDeTarefa();
+  const { rows } = await pool.query('SELECT wa_aviso_atribuicao FROM users WHERE id = $1', [donoId]);
+  return rows[0]?.wa_aviso_atribuicao !== false;
+}
+
+/**
+ * Manda o WhatsApp a quem acabou de receber a tarefa. Só com o WhatsApp DA
+ * LOJA conectado (nunca pelo número do sistema). Nunca derruba o salvamento.
+ */
+async function avisarNovosAtribuidos({ store, antes, depois, titulo, tipo }) {
+  try {
+    if (!lerAtribuidos(depois).length || !(await instanciaDaLoja(store))) return;
+    const dono = await donoDaLoja(store);
+    if (!dono || !(await avisoDeTarefaLigado(dono.id))) return;
+    const { rows: equipe } = await pool.query(
+      'SELECT id, name, email, phone, whatsapp_phone, whatsapp_active FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1))',
+      [store]
+    );
+    // Em paralelo e com await: numa serverless o que fica pendente morre.
+    await Promise.all(novosAtribuidos(equipe, antes, depois).slice(0, 15).map((p) => {
+      const { numero } = numeroWhatsapp(p.whatsapp_phone || p.phone);
+      if (!numero || p.whatsapp_active === false) return null;
+      return enviarWhatsapp({ telefone: numero, texto: textoDaAtribuicao({ nome: p.name, titulo, tipo, loja: store }), contexto: 'Tarefa atribuída', loja: store });
+    }));
+  } catch (e) {
+    console.error('[Tarefa atribuída] não consegui avisar:', e.message);
+  }
+}
+
 /** A coluna permissions é TEXT e já foi gravada com JSON dentro de JSON. */
 function lerPermissoes(bruto) {
   try {
@@ -1029,6 +1171,9 @@ async function enviarWhatsappPor({ telefone, texto, contexto, evoUrl, evoKey, ev
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: evoKey },
       body: JSON.stringify({ number: numero, text: texto }),
+      // Sem teto, um gateway lento segurava a resposta ao usuário até o limite da
+      // função (o app via erro e reenviava). 15 s e o envio vira falha registrada.
+      signal: AbortSignal.timeout(15000),
     });
 
     const bruto = await resp.text();
@@ -1065,6 +1210,7 @@ async function estadoWhatsapp(qual) {
   try {
     const resp = await fetch(`${evoUrl}/instance/connectionState/${evoInstance}`, {
       headers: { apikey: evoKey },
+      signal: AbortSignal.timeout(15000),
     });
     if (!resp.ok) {
       const detalhe = await resp.text().catch(() => '');
@@ -1355,7 +1501,8 @@ async function sendTrialWelcomeMessage(userPhone, userName, userStore) {
     const response = await fetch(`${evoUrl}/message/sendText/${evoInstance}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'apikey': evoKey },
-      body: JSON.stringify({ number: fullPhone, text: welcomeMsg })
+      body: JSON.stringify({ number: fullPhone, text: welcomeMsg }),
+      signal: AbortSignal.timeout(15000),
     });
     const data = await response.json();
     console.log(`[WhatsApp Suporte] Boas-vindas enviada para ${fullPhone} (instância: ${evoInstance}):`, data?.key?.id || 'ok');
@@ -1399,10 +1546,82 @@ async function carregarEscalaDoFuncionario(pool, userId) {
     const { rows: admins } = await pool.query("SELECT ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1", [user.store]);
     admin = admins[0] || null;
   }
-  return { user, schedule, weekdays, admin };
+  await garantirHistoricoDeEscala(pool);
+  const { rows: historico } = await pool.query(
+    "SELECT to_char(valido_ate, 'YYYY-MM-DD') AS valido_ate, escala FROM ponto_escala_historico WHERE user_id = $1 ORDER BY valido_ate", [userId]);
+  return { user, schedule, weekdays, admin, historico };
 }
 
-function jornadaNoDia({ user, schedule, weekdays, admin }, date) {
+// ── Escala com data de início ─────────────────────────────────────────────────
+//
+// A Pet Nature perguntou (29/11/2026): "se eu alterar o turno, os dias passados
+// mudam?". Mudavam: o banco de horas era sempre calculado com a escala atual.
+// Cada linha guarda a escala que valia ATÉ `valido_ate` (esse dia já é da nova).
+let historicoDeEscalaPronto = false;
+async function garantirHistoricoDeEscala(pool) {
+  if (historicoDeEscalaPronto) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ponto_escala_historico (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      store VARCHAR(255),
+      valido_ate DATE NOT NULL,
+      escala JSONB NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    )
+  `);
+  historicoDeEscalaPronto = true;
+}
+
+/** O dia em que a mudança passa a valer: o escolhido na tela ou hoje (São Paulo). */
+function diaDeInicioDaEscala(valor) {
+  const v = String(valor || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return v;
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
+/**
+ * Antes de mudar a escala de alguém, guarda a que valia até `inicio`. Quem não
+ * tinha escala não ganha histórico: a primeira escala vale para tudo, como sempre.
+ */
+async function guardarEscalaAnterior(pool, userId, store, inicio) {
+  const atual = await carregarEscalaDoFuncionario(pool, userId);
+  if (!atual) return;
+  // Já havia uma troca marcada para essa data ou depois: o que vale antes de
+  // `inicio` é a linha dela, só que agora ela termina em `inicio`.
+  const posterior = (atual.historico || []).find(h => h.valido_ate >= inicio);
+  if (posterior) {
+    await pool.query('DELETE FROM ponto_escala_historico WHERE user_id = $1 AND valido_ate > $2', [userId, posterior.valido_ate]);
+    await pool.query('UPDATE ponto_escala_historico SET valido_ate = $3 WHERE user_id = $1 AND valido_ate = $2', [userId, posterior.valido_ate, inicio]);
+    return;
+  }
+  if (!atual.schedule) return;
+  const { ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia, ponto_last_worked_day } = atual.user;
+  await pool.query('INSERT INTO ponto_escala_historico (user_id, store, valido_ate, escala) VALUES ($1, $2, $3, $4)', [
+    userId, store, inicio,
+    JSON.stringify({ schedule: atual.schedule, weekdays: atual.weekdays, ficha: { ponto_hora_entrada, ponto_hora_saida, ponto_tolerancia, ponto_last_worked_day } }),
+  ]);
+}
+
+/** O mesmo para todo mundo que usa a escala que vai mudar ou ser apagada. */
+async function guardarEscalaDeQuemUsa(pool, scheduleId, store, inicio) {
+  const { rows } = await pool.query(
+    'SELECT u.id, u.store FROM users u JOIN work_schedules w ON w.id = u.schedule_id WHERE w.id = $1 AND LOWER(w.store) = LOWER($2)', [scheduleId, store]);
+  for (const u of rows) await guardarEscalaAnterior(pool, u.id, u.store, inicio);
+}
+
+function jornadaNoDia(escala, date) {
+  const dia = date instanceof Date
+    ? date.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    : String(date).slice(0, 10);
+  const antiga = (escala.historico || []).find(h => dia < h.valido_ate)?.escala;
+  const doDia = antiga
+    ? { ...escala, user: { ...escala.user, ...antiga.ficha }, schedule: antiga.schedule, weekdays: antiga.weekdays }
+    : escala;
+  return { ...jornadaDaEscala(doDia, date), temEscala: !!doDia.schedule };
+}
+
+function jornadaDaEscala({ user, schedule, weekdays, admin }, date) {
   if (schedule) {
     // O parâmetro chega ora como Date, ora como texto 'YYYY-MM-DD'.
     // Para o texto, lê as partes direto: new Date('2026-08-23') é meia-noite UTC
@@ -1413,6 +1632,22 @@ function jornadaNoDia({ user, schedule, weekdays, admin }, date) {
     const texto = date instanceof Date
       ? date.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
       : String(date).slice(0, 10);
+    // 12x36: a escala não tem dias da semana; trabalha-se em dias alternados a
+    // partir do "último dia trabalhado" da ficha. A regra mora AQUI para valer em
+    // todo lugar que pergunta "hoje é dia de trabalho?" (cron de ausência, aviso
+    // de atraso na batida, tela do ponto), e não só no banco de horas.
+    if (schedule.type === '12x36') {
+      const base = user.ponto_last_worked_day
+        ? new Date(user.ponto_last_worked_day).toISOString().slice(0, 10) : null;
+      const diff = base ? Math.round((Date.parse(texto) - Date.parse(base)) / 86400000) : 0;
+      return {
+        isWorkday: !base || Math.abs(diff) % 2 === 0,
+        horaEntrada: schedule.hora_entrada, horaSaida: schedule.hora_saida,
+        intervaloInicio: schedule.intervalo_inicio, intervaloFim: schedule.intervalo_fim,
+        tolerancia: schedule.tolerancia,
+        semBase12x36: !base
+      };
+    }
     const [aa, mm, dd] = texto.split('-').map(Number);
     const jsDay = (aa && mm && dd) // 0 = domingo
       ? new Date(Date.UTC(aa, mm - 1, dd)).getUTCDay()
@@ -1482,12 +1717,6 @@ async function getEmployeeScheduleForDay(pool, userId, date) {
 // A Pet Nature perguntou onde lançar o atestado e o feriado: até aqui não havia
 // lugar, e o dia virava "falta" no espelho. Uma linha por lançamento; user_id
 // NULL é feriado da loja inteira. data_fim cobre o atestado de vários dias.
-const TIPOS_DE_ABONO = {
-  atestado: 'Atestado',
-  falta_justificada: 'Falta justificada',
-  folga_compensada: 'Folga compensada',
-  feriado: 'Feriado',
-};
 let abonosProntos = false;
 async function garantirAbonosDePonto() {
   if (abonosProntos) return;
@@ -1569,8 +1798,9 @@ function inicioDoPeriodoDeFechamento(fechamentoDia, hoje) {
  *
  * Esperado = jornada da escala (entrada→saída menos o intervalo). Sem escala
  * vinculada não há o que esperar: o saldo sai nulo em vez de inventar 10 h/dia.
- * Atestado, falta justificada e feriado zeram o esperado do dia (abonado);
- * folga compensada mantém o esperado — é a folga paga com o banco de horas.
+ * Atestado e feriado abonam a jornada. A falta justificada nova só justifica:
+ * as horas não trabalhadas continuam no saldo, como na folga compensada.
+ * Lançamentos antigos de falta justificada conservam o abono já registrado.
  * O dia de hoje, antes do horário de saída, fica "em andamento" e fora do saldo.
  */
 async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
@@ -1636,12 +1866,13 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
     const primeiroDia = comecouEm[p.id] || null;
     if (!userId && p.role === 'admin' && !minhas.some(b => b.dia >= inicio && b.dia <= ultimoDia)) continue;
     const escala = await carregarEscalaDoFuncionario(pool, p.id);
-    const temEscala = !!escala?.schedule;
+    let temEscala = !!escala?.schedule;
+    let teveEscala = temEscala;
 
     // Pares entrada→saída, em sequência. Turno de mais de 16 h é batida
     // esquecida, não jornada: o par não conta e o dia fica "incompleto".
     const trabalhadoPorDia = {};
-    const paresPorDia = {};
+    const paresPorDia = {}; // dia da entrada → [{ ini: minuto do dia da entrada, dur: minutos }]
     const incompletos = new Set();
     let aberta = null;
     for (const b of minhas) {
@@ -1650,8 +1881,9 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
         aberta = b;
       } else if (b.type === 'saida') {
         if (aberta && b.seg - aberta.seg <= 16 * 3600) {
-          trabalhadoPorDia[aberta.dia] = (trabalhadoPorDia[aberta.dia] || 0) + Math.round((b.seg - aberta.seg) / 60);
-          (paresPorDia[aberta.dia] ||= []).push({ ini: aberta.seg, fim: b.seg });
+          const duracao = Math.round((b.seg - aberta.seg) / 60);
+          trabalhadoPorDia[aberta.dia] = (trabalhadoPorDia[aberta.dia] || 0) + duracao;
+          (paresPorDia[aberta.dia] ||= []).push({ ini: aberta.seg, fim: b.seg }); // segundos de parede
         } else {
           incompletos.add(aberta ? aberta.dia : b.dia);
         }
@@ -1668,23 +1900,43 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
     let ultimaSaidaSeg = null;
     for (const dia of dias) {
       if (!primeiroDia || dia < primeiroDia) continue;
+      // (a regra da escala 12x36 vive em jornadaNoDia)
       let jornada = escala ? jornadaNoDia(escala, dia) : { isWorkday: false };
-      // 12x36: a escala não tem dias da semana; trabalha-se em dias alternados
-      // a partir do "último dia trabalhado" da ficha (mesma regra da tela).
-      if (escala?.schedule?.type === '12x36') {
-        const base = escala.user.ponto_last_worked_day
-          ? new Date(escala.user.ponto_last_worked_day).toISOString().slice(0, 10) : null;
-        const s = escala.schedule;
-        const diff = base ? Math.round((Date.parse(dia) - Date.parse(base)) / 86400000) : 0;
-        jornada = { isWorkday: !!base && Math.abs(diff) % 2 === 0, horaEntrada: s.hora_entrada, horaSaida: s.hora_saida, intervaloInicio: s.intervalo_inicio, intervaloFim: s.intervalo_fim, semBase12x36: !base };
-      }
+      // 12x36 sem "último dia trabalhado" na ficha: sem a data base não se sabe
+      // quais dias alternados são de trabalho, e o banco não inventa falta.
+      if (jornada.semBase12x36) jornada = { ...jornada, isWorkday: false };
+      temEscala = jornada.temEscala ?? !!escala?.schedule; // a escala que valia NAQUELE dia
+      if (temEscala) teveEscala = true;
       const doDia = minhas.filter(b => b.dia === dia);
-      const trabalhado = trabalhadoPorDia[dia] || 0;
+      let trabalhado = trabalhadoPorDia[dia] || 0;
+      // Quem bate só entrada e saída (um par) não bate o almoço, e o par cobre o
+      // intervalo da escala: o almoço não foi trabalhado. Sem isto, escala 08–17
+      // com intervalo 12–13 e batida 08:00–17:00 dava 9 h trabalhadas contra 8 h
+      // esperadas: +1 h de banco por dia, que ia para o espelho do contador. Com
+      // quatro batidas (dois pares) o almoço já fica de fora sozinho.
+      let intervaloDescontado = 0;
+      // A apuração CLT recebe o par partido no intervalo da escala, senão o
+      // almoço descontado aqui voltava como 1 h extra no saldo.
+      let paresDaApuracao = paresPorDia[dia] || [];
+      if (temEscala && jornada.isWorkday && (paresPorDia[dia] || []).length === 1) {
+        const [par] = paresPorDia[dia];
+        const iniMin = Math.floor(par.ini / 60) % 1440;
+        const dur = Math.round((par.fim - par.ini) / 60);
+        const iniAlmoco = minutosDoRelogio(jornada.intervaloInicio);
+        const fimAlmoco = minutosDoRelogio(jornada.intervaloFim);
+        if (iniAlmoco !== null && fimAlmoco !== null && fimAlmoco > iniAlmoco
+          && iniMin <= iniAlmoco && iniMin + dur >= fimAlmoco) {
+          intervaloDescontado = fimAlmoco - iniAlmoco;
+          trabalhado -= intervaloDescontado;
+          const meiaNoite = par.ini - (par.ini % 86400);
+          paresDaApuracao = [{ ini: par.ini, fim: meiaNoite + iniAlmoco * 60 }, { ini: meiaNoite + fimAlmoco * 60, fim: par.fim }];
+        }
+      }
       const emAndamento = dia === hoje && jornada.isWorkday && agoraMin !== null
         && agoraMin < (minutosDoRelogio(jornada.horaSaida) ?? 24 * 60);
       const esperado = temEscala ? minutosEsperadosDaJornada(jornada) : 0;
       const abono = abonoDoDia(p.id, dia);
-      const abonado = abono && abono.tipo !== 'folga_compensada' ? esperado : 0;
+      const abonado = minutosAbonadosDoLancamento(abono, esperado);
       const falta = temEscala && esperado > 0 && doDia.length === 0 && !abono && !emAndamento;
       // Apuração CLT do dia: tolerância de 5/10 min (art. 58 §1º), hora noturna
       // reduzida (art. 73), intervalo do art. 71 e extra a 50% ou, em domingo de
@@ -1692,7 +1944,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       const feriado = abono?.tipo === 'feriado';
       const domingoDeDescanso = new Date(`${dia}T12:00:00Z`).getUTCDay() === 0 && !jornada.isWorkday;
       const ap = apurarDia({
-        pares: paresPorDia[dia] || [],
+        pares: paresDaApuracao,
         jornada: jornada.isWorkday ? jornada : null,
         esperadoMin: temEscala ? esperado - abonado : 0,
         domingoOuFeriado: feriado || domingoDeDescanso,
@@ -1708,6 +1960,7 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
         data: dia,
         batidas: doDia.map(({ id, type, hora, notes, is_manual, edited_by }) => ({ id, type, hora, notes, is_manual, edited_by })),
         trabalhado_min: trabalhado,
+        intervalo_descontado_min: intervaloDescontado,
         esperado_min: temEscala ? esperado : null,
         abonado_min: abonado,
         saldo_min: saldo,
@@ -1758,12 +2011,12 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
       user_id: p.id,
       nome: p.name,
       escala: escala?.schedule ? escala.schedule.name : null,
-      sem_escala: !temEscala,
+      sem_escala: !teveEscala,
       totais: {
         trabalhado_min: tot.trabalhado,
-        esperado_min: temEscala ? tot.esperado : null,
-        abonado_min: temEscala ? tot.abonado : 0,
-        saldo_min: temEscala ? tot.saldo : null,
+        esperado_min: teveEscala ? tot.esperado : null,
+        abonado_min: teveEscala ? tot.abonado : 0,
+        saldo_min: teveEscala ? tot.saldo : null,
         faltas: tot.faltas,
         dias_abonados: tot.diasAbonados,
         dias_incompletos: tot.incompletos,
@@ -1864,6 +2117,27 @@ async function garantirPontoFacial() {
   // Como o funcionário bate ponto: 'conta', 'loja' ou 'ambos' (nulo = ambos,
   // que é o que valia antes: a própria conta, e o quiosque só com rosto cadastrado).
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ponto_modo VARCHAR(10)');
+  // Maquininha (Cielo, PagBank): a equipe bate pelo PIN de 4 números. Fica só
+  // o hash, que leva a loja junto: o mesmo PIN pode existir em outra loja,
+  // nunca duas vezes na mesma.
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ponto_pin_hash CHAR(64)');
+  await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS users_ponto_pin_hash ON users (ponto_pin_hash) WHERE ponto_pin_hash IS NOT NULL');
+  await pool.query("ALTER TABLE ponto_quiosques ADD COLUMN IF NOT EXISTS tipo VARCHAR(20)");
+  // Código curto (8 números, 10 min, uso único) que liga a maquininha: no
+  // teclado dela ninguém digita os 68 caracteres do token.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ponto_codigos_aparelho (
+      id SERIAL PRIMARY KEY,
+      store VARCHAR(255) NOT NULL,
+      nome VARCHAR(80) NOT NULL,
+      codigo_hash CHAR(64) NOT NULL,
+      criado_por VARCHAR(255),
+      criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expira_em TIMESTAMPTZ NOT NULL,
+      usado_em TIMESTAMPTZ
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS ponto_codigos_aparelho_hash ON ponto_codigos_aparelho (codigo_hash)');
   pontoFacialPronto = true;
 }
 
@@ -1919,6 +2193,10 @@ async function podeGerirPonto(authUser) {
  * outra rota o aceita (authenticateToken falha) e ele só serve para as rotas
  * /api/quiosque. Revogado, a próxima chamada já volta 401.
  */
+const hashDoPin = (store, pin) =>
+  crypto.createHash('sha256').update(`fcpin:${String(store || '').trim().toLowerCase()}:${pin}`).digest('hex');
+const hashDoCodigoDoAparelho = (codigo) => crypto.createHash('sha256').update(`fccod:${codigo}`).digest('hex');
+
 async function quiosqueDoToken(req) {
   const token = String(req.headers['authorization'] || '').split(' ')[1] || '';
   if (!token.startsWith('fcq_')) return null;
@@ -1984,13 +2262,14 @@ async function registrarEventoDoAfd(store, tipo, dados) {
 // Só as batidas que valem (a desconsiderada fica guardada, mas não conta).
 const VALIDA = 'desconsiderada IS NOT TRUE';
 
-async function fusoDaLoja(store) {
+// O fuso pelo nome da loja (o do dono), já validado por fusoDaLoja.
+async function fusoDaLojaPorNome(store) {
   if (!store) return 'America/Sao_Paulo';
   const { rows } = await pool.query(
     "SELECT timezone FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master') AND timezone IS NOT NULL ORDER BY (role = 'admin') DESC LIMIT 1",
     [store]
   );
-  return rows[0]?.timezone || 'America/Sao_Paulo';
+  return fusoDaLoja(rows[0]?.timezone);
 }
 
 // A próxima batida pelo que já foi batido: hoje termina em entrada → saída;
@@ -2030,6 +2309,29 @@ function dadosDoRep() {
     tipoDocDesenvolvedor: doc.length === 11 ? '2' : '1',
     nomeDesenvolvedor: process.env.FIRECHECK_DESENVOLVEDOR_NOME || 'FireCheck',
     emailDesenvolvedor: process.env.FIRECHECK_DESENVOLVEDOR_EMAIL || 'contato@firecheckapp.com.br',
+  };
+}
+
+/** O conteúdo do comprovante (Portaria 671, art. 80) de uma marcação: o PDF e a bobina da maquininha usam este. */
+async function dadosDoComprovante(m) {
+  const empresa = await empresaDaLoja(m.store);
+  const rep = dadosDoRep();
+  const tz = empresa.tz;
+  let info = m.device_info;
+  if (typeof info === 'string') { try { info = JSON.parse(info); } catch { info = {}; } }
+  return {
+    titulo: 'Comprovante de Registro de Ponto do Trabalhador',
+    nsr: String(m.nsr).padStart(9, '0'),
+    empregador: { nome: empresa.razaoSocial, doc: empresa.doc, tipoDoc: empresa.tipoDoc, local: empresa.local },
+    trabalhador: { nome: m.user_name, cpf: m.cpf || null },
+    dataHora: dhDoLeiaute(m.marcado_em, tz),
+    quando: new Date(m.marcado_em).toLocaleString('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    tipo: m.type === 'entrada' ? 'Entrada' : 'Saída',
+    rep: rep.inpi ? `REP-P · registro no INPI nº ${rep.inpi}` : 'Registro eletrônico FireCheck (não é relógio certificado REP-P)',
+    coletor: m.coletor === '04' && info?.maquininha ? 'ponto da loja (maquininha)'
+      : { '01': 'aplicativo', '02': 'navegador', '04': 'ponto da loja (tablet)' }[m.coletor] || 'outro',
+    hash: m.hash,
+    desconsiderada: !!m.desconsiderada,
   };
 }
 
@@ -2126,7 +2428,7 @@ async function desconsiderarMarcacao(original, motivo, por) {
 
 /** Inclui uma marcação pelo gestor (AEJ fonteMarc "I"), com motivo; sem NSR (não passou pelo REP). */
 async function incluirMarcacao({ userId, userName, store, type, timestamp, motivo, por, substitui = null }) {
-  const tz = await fusoDaLoja(store);
+  const tz = await fusoDaLojaPorNome(store);
   const { rows: [pessoa] } = await pool.query('SELECT cpf FROM users WHERE id = $1', [userId]);
   const cliente = await pool.connect();
   try {
@@ -2149,7 +2451,7 @@ async function incluirMarcacao({ userId, userName, store, type, timestamp, motiv
 
 async function registrarBatidaDePonto(res, { userId, userName, store, type, latitude, longitude, accuracy, selfie, address, deviceInfo, origem = 'app', quiosqueId = null, distancia = null }) {
   // Buscar timezone da loja para cálculos de data consistentes
-  const tz = await fusoDaLoja(store);
+  const tz = await fusoDaLojaPorNome(store);
   // Calcular data de hoje no timezone da loja
   const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
   // Verificar sequência: a primeira batida do dia precisa ser entrada
@@ -2387,6 +2689,65 @@ function falhaDeDisponibilidade(mensagem) {
       || m.includes('500 internal');
 }
 
+// ── A RÉGUA DA CONFERÊNCIA DE FOTO (uma só, para as duas conferências) ────
+//
+// Havia duas réguas: a conferência na hora da foto (/api/audit) lia o critério
+// do gestor e tinha "incerto"; a auditoria de fundo ignorava o critério e só
+// sabia aprovar ou reprovar. A mesma foto podia passar numa e reprovar na
+// outra. Agora as duas montam o prompt e leem a resposta por aqui
+// (Douglas, 21/11/2026).
+function promptDaConferencia(textoDaTarefa, criterio) {
+  const criterioLimpo = typeof criterio === 'string' ? criterio.trim().slice(0, 600) : '';
+  return `Você confere a foto que um funcionário tirou como prova de uma tarefa.
+
+TAREFA: "${String(textoDaTarefa || '').slice(0, 400)}"
+${criterioLimpo ? `O QUE O GESTOR EXIGE NESTA FOTO: "${criterioLimpo}"` : 'O gestor não escreveu um critério específico: julgue apenas pelo texto da tarefa, e seja generoso.'}
+
+Como julgar:
+- Verifique somente se a tarefa foi cumprida${criterioLimpo ? ' segundo o critério acima' : ''}. Ignore bagunça de fundo, itens irrelevantes, enquadramento e iluminação.
+- Reconheça o item pelo ASPECTO: forma, cor, tamanho, embalagem, quantidade e o jeito como aparece. O NOME do produto NÃO precisa estar escrito na embalagem nem na foto. Se a tarefa fala de "calabresa" e a foto mostra pacotes de linguiça, é calabresa: aprove.
+- Tarefa que cita o NOME de um lugar ou equipamento ("Freezer Horizontal 3", "Bancada 2"): você não tem como saber qual é pelo aspecto. Aprove se a foto mostra o TIPO de lugar pedido; nunca exija placa, etiqueta ou número visível.
+- Tarefa de contagem ou quantidade ("20 pacotes"): confira só se o item aparece. Não tente contar nem reprove porque não dá para ver todas as unidades.
+- Tarefa de organização ou limpeza: julgue com generosidade, como o dono julgaria de relance. Só reprove com desordem ou sujeira EVIDENTE; "poderia estar melhor" é aprovado.
+- Reprovar tem custo alto: acusa uma pessoa de não ter feito o trabalho. Só reprove quando a foto mostrar CLARAMENTE que a tarefa não foi cumprida. Falta de texto, rótulo, placa ou marca legível NÃO é motivo.
+- Foto escura, tremida, cortada, distante ou ambígua NÃO é reprovação: é "incerto".
+- Se você não conseguiria defender a reprovação olhando a pessoa nos olhos, o resultado é "incerto".
+
+Responda ESTRITAMENTE em JSON:
+{"resultado": "aprovado" | "reprovado" | "incerto", "mensagem": "string", "confianca": "alta" | "media" | "baixa"}
+
+A mensagem é lida pelo próprio funcionário, no celular:
+- aprovado: um elogio de até 8 palavras.
+- reprovado: diga em uma frase curta e concreta O QUE FALTA para ele refazer a foto certa. Sem rodeio, sem julgar a pessoa. Exemplo: "A lixeira ao lado da pia ainda está cheia."
+- incerto: diga o que atrapalhou de ver. Exemplo: "A foto ficou escura demais para conferir."`;
+}
+
+// Só vira reprovação o que veio "reprovado" E com confiança alta: o resto não
+// acusa ninguém. Entende também o formato antigo ({approved, message}).
+function lerVereditoDaIa(texto) {
+  const jsonMatch = String(texto || '').match(/\{[\s\S]*\}/);
+  const bruto = JSON.parse(jsonMatch ? jsonMatch[0] : texto);
+  const r = String(bruto.resultado || (bruto.approved === false ? 'reprovado' : 'aprovado')).toLowerCase();
+  const confianca = String(bruto.confianca || '').toLowerCase();
+  let resultado;
+  if (r === 'reprovado') resultado = confianca === 'alta' ? 'reprovado' : 'nao_conferido';
+  else if (r === 'aprovado') resultado = 'aprovado';
+  else resultado = 'nao_conferido';
+  const mensagem = String(bruto.mensagem || bruto.message || '').slice(0, 300)
+    || (resultado === 'aprovado' ? 'Foto conferida.' : 'Não foi possível conferir esta foto.');
+  return { resultado, mensagem, confianca: confianca || 'media' };
+}
+
+// A foto desta tarefa ainda precisa passar pela auditoria de fundo? Sem
+// veredito nenhum, ou com o "não conferido" da hora da foto (sem sinal, IA fora
+// do ar): a tela promete que "a auditoria de fundo confere depois", e antes
+// isso não acontecia — qualquer veredito, até o "não conferido", fazia a
+// auditoria pular a tarefa.
+function faltaAuditarDeFundo(veredito) {
+  if (!veredito) return true;
+  return veredito.resultado === 'nao_conferido' && !veredito.auditadoEm;
+}
+
 // ── Função Central de Auditoria IA (Reutilizável) ───────────────
 async function processAuditForSubmission(pool, submissionId) {
   const { rows } = await pool.query('SELECT * FROM checklist_submissions WHERE id = $1', [submissionId]);
@@ -2419,9 +2780,22 @@ async function processAuditForSubmission(pool, submissionId) {
   // rodada até esgotar as 15 tentativas — e só então seria rotulada "IA indisponível",
   // que é falso: a IA nunca foi chamada. Encerra aqui, sem consumir tentativa.
   const auditaveis = (Array.isArray(tasks) ? tasks : []).filter(
-    t => t && t.photo && !t.forceOverride && !feedbackInfo[t.id]
+    t => t && t.photo && !t.forceOverride && faltaAuditarDeFundo(feedbackInfo[t.id])
   );
   if (auditaveis.length === 0) {
+    // "Não conferido" que sobrou sem foto para auditar (foto apagada, tarefa
+    // liberada pelo gestor): fecha como incerto, senão a busca de pendentes
+    // repescaria esta submissão para sempre.
+    let fechou = false;
+    for (const [chave, v] of Object.entries(feedbackInfo)) {
+      if (!String(chave).startsWith('_') && v && v.resultado === 'nao_conferido' && !v.auditadoEm) {
+        feedbackInfo[chave] = { ...v, resultado: 'incerto', auditadoEm: new Date().toISOString() };
+        fechou = true;
+      }
+    }
+    if (fechou) {
+      await pool.query('UPDATE checklist_submissions SET feedback_info = $1 WHERE id = $2', [JSON.stringify(feedbackInfo), submissionId]);
+    }
     if (Object.keys(feedbackInfo).length === 0) {
       await pool.query('UPDATE checklist_submissions SET feedback_info = $1 WHERE id = $2', [
         JSON.stringify({ _meta: { status: 'sem_fotos', reason: 'Nenhuma tarefa com foto para auditar.' } }),
@@ -2442,10 +2816,11 @@ async function processAuditForSubmission(pool, submissionId) {
   const errors = [];
   let processedCount = 0;
   let indisponivel = false;
+  const reprovadasAgora = [];
 
   for (const task of tasks) {
     // Pula se já tem feedback para esta task, ou se não tem foto
-    if (!task.photo || task.forceOverride || feedbackInfo[task.id]) continue;
+    if (!task.photo || task.forceOverride || !faltaAuditarDeFundo(feedbackInfo[task.id])) continue;
 
     try {
       let base64Data = '';
@@ -2462,19 +2837,31 @@ async function processAuditForSubmission(pool, submissionId) {
         base64Data = task.photo.split(',')[1] || task.photo;
       }
 
-      const prompt = `Você é um auditor objetivo de tarefas. Analise a foto para verificar se o que foi explicitamente pedido na tarefa "${task.text}" está presente na imagem.
-      Regras:
-      1. Foque APENAS em verificar se a instrução principal foi cumprida.
-      2. Se o item pedido está na foto, "approved": true e message deve ser um elogio curto.
-      3. Se o item pedido NÃO está na foto, "approved": false e explique rapidamente o que faltou.
-      Responda ESTRITAMENTE em JSON: {"approved": boolean, "message": "string"}.`;
+      // A mesma régua da conferência na hora da foto (promptDaConferencia), com
+      // o critério que o gestor escreveu para a tarefa. Antes esta auditoria
+      // mandava conferir o que foi "explicitamente pedido" e ignorava o critério:
+      // "calabresa pct 2,5kg" reprovou com os pacotes de linguiça na foto porque
+      // a palavra não estava escrita na embalagem.
+      const prompt = promptDaConferencia(task.text, task.aiCriteria || task.criteria || '');
 
       const result = await model.generateContent([prompt, { inlineData: { data: base64Data, mimeType } }]);
       const response = await result.response;
-      const aiResponse = JSON.parse(response.text().match(/\{[\s\S]*\}/)?.[0] || response.text());
+      const veredito = lerVereditoDaIa(response.text());
 
-      feedbackInfo[task.id] = { status: aiResponse.approved ? 'success' : 'warning', message: aiResponse.message };
-      if (!aiResponse.approved) hasErrors = true;
+      // "incerto", e não "nao_conferido": é o que diz à busca de pendentes que
+      // a auditoria de fundo já olhou esta foto e não há mais o que tentar.
+      const reprovou = veredito.resultado === 'reprovado';
+      feedbackInfo[task.id] = {
+        status: reprovou ? 'warning' : veredito.resultado === 'aprovado' ? 'success' : 'neutro',
+        resultado: veredito.resultado === 'nao_conferido' ? 'incerto' : veredito.resultado,
+        message: veredito.mensagem,
+        origem: 'fundo',
+        auditadoEm: new Date().toISOString(),
+      };
+      if (reprovou) {
+        hasErrors = true;
+        reprovadasAgora.push({ texto: String(task.text || 'Tarefa').slice(0, 80), motivo: veredito.mensagem.slice(0, 140) });
+      }
       processedCount++;
 
       // Delay de 1s entre chamadas para evitar rate-limit do Gemini
@@ -2509,30 +2896,60 @@ async function processAuditForSubmission(pool, submissionId) {
     await pool.query('UPDATE checklist_submissions SET feedback_info = $1 WHERE id = $2', [JSON.stringify(feedbackInfo), submissionId]);
   }
 
-  // Enviar Notificação Push em caso de irregularidades (warnings/reprovações)
+  // Reprovação achada pela auditoria de fundo: avisa quem manda na loja.
+  // Antes ia só push, e só para admin/master: o gestor não ficava sabendo, e a
+  // chave "checklist reprovado" do WhatsApp (Notificações) não valia aqui.
   if (hasErrors) {
     try {
       const { rows: subRows } = await pool.query('SELECT store, employee_name FROM checklist_submissions WHERE id = $1', [submissionId]);
       if (subRows.length > 0) {
         const { store, employee_name: employeeName } = subRows[0];
-        const { rows: admins } = await pool.query(
-          "SELECT fcm_token FROM users WHERE LOWER(store) = LOWER($1) AND (role = 'admin' OR role = 'master') AND fcm_token IS NOT NULL",
+        const { rows: soChefes } = await pool.query(
+          `SELECT id, name, role, fcm_token, phone, whatsapp_phone, whatsapp_active, wa_checklist_reprovado
+             FROM users
+            WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master' OR role = 'gestor')`,
           [store]
         );
-        for (const adminUser of admins) {
-          try {
-            await admin.messaging().send({
-              token: adminUser.fcm_token,
-              notification: {
-                title: '⚠️ Irregularidade no Checklist',
-                body: `Reprovação detectada na ${store} por ${employeeName}. Verifique o painel.`
-              },
-              data: { url: '/admin' },
-              apns: { payload: { aps: { sound: 'default', badge: 1 } } }
-            });
-            console.log(`[Push Auditoria] Alerta enviado para o token do admin: ${adminUser.fcm_token.substring(0, 15)}...`);
-          } catch (pushErr) {
-            console.error('[Push Auditoria] Erro no envio push do admin:', pushErr.message);
+        const chefes = await comNumerosExtras(store, soChefes);
+        const quantas = reprovadasAgora.length || 1;
+        const resumo = reprovadasAgora.slice(0, 3).map(i => `• ${i.texto}: ${i.motivo}`).join('\n');
+        const sobra = reprovadasAgora.length > 3 ? `\n• e mais ${reprovadasAgora.length - 3}...` : '';
+
+        for (const chefe of chefes) {
+          if (chefe.fcm_token) {
+            try {
+              await admin.messaging().send({
+                token: chefe.fcm_token,
+                notification: {
+                  title: '⚠️ Foto reprovada no checklist',
+                  body: `A conferência reprovou ${quantas} ${quantas === 1 ? 'foto' : 'fotos'} de ${employeeName} na ${store}. Veja no painel.`
+                },
+                data: { url: '/admin' },
+                apns: { payload: { aps: { sound: 'default', badge: 1 } } }
+              });
+            } catch (pushErr) {
+              console.error('[Push Auditoria] Erro no envio push:', pushErr.message);
+            }
+          }
+
+          const telefone = chefe.whatsapp_phone || chefe.phone;
+          const querWhats = chefe.whatsapp_active !== false && chefe.wa_checklist_reprovado !== false;
+          if (telefone && querWhats && process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY) {
+            try {
+              const limpo = String(telefone).replace(/\D/g, '');
+              await enviarWhatsapp({
+                telefone: numeroWhatsapp(limpo).numero || limpo,
+                texto:
+                  `⚠️ *FOTO REPROVADA NA CONFERÊNCIA*\n\n` +
+                  `A conferência das fotos do checklist de *${employeeName}* na *${store}* reprovou ` +
+                  `${quantas} ${quantas === 1 ? 'foto' : 'fotos'}:\n\n${resumo}${sobra}\n\n` +
+                  `Confira e dê baixa no painel: https://www.firecheckapp.com.br/admin`,
+                contexto: 'Reprovação da auditoria',
+                loja: store,
+              });
+            } catch (waErr) {
+              console.error('[Auditoria] Falha no WhatsApp da reprovação:', waErr.message);
+            }
           }
         }
       }
@@ -2873,6 +3290,120 @@ function mensagemDoFirehub(motivo, ehDono) {
   return null;
 }
 
+// ── A mesma conta do FireHub (Douglas, 30/10/2026: "deveria usar a mesma
+// conta do FireHub, deveria ser só ativar mesmo") ─────────────────────────
+//
+// O dono de uma loja ligada ao FireHub entra aqui com o e-mail e a senha de
+// lá. A senha do FireHub NÃO é copiada para cá: quando a daqui não confere,
+// pergunta-se ao FireHub (POST <url>/api/integracoes/firecheck/senha, com a
+// chave da ligação), que só responde sobre o e-mail da própria loja. Trocou a
+// senha no FireHub, vale a nova na hora. FireHub fora do ar: só a senha daqui.
+// Só o dono (admin): gestor e funcionário têm login próprio do FireCheck.
+async function senhaDoFirehubConfere(user, senha) {
+  if (!user || user.role !== 'admin' || !user.store || !senha) return false;
+  const integ = await integracaoFirehubDaLoja(user.store);
+  const urlFirehub = integ && urlDoFirehubPermitida(integ.url);
+  if (!urlFirehub) return false;
+  try {
+    const resp = await fetch(`${urlFirehub}/api/integracoes/firecheck/senha`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${integ.chave}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: user.email, senha: String(senha) }),
+      signal: AbortSignal.timeout(PRAZO_DA_LEITURA_FIREHUB_MS),
+    });
+    if (!resp.ok) return false;
+    const corpo = await resp.json().catch(() => null);
+    return corpo?.confere === true;
+  } catch (e) {
+    console.error('[FireHub] não deu para conferir a senha:', e.message);
+    return false;
+  }
+}
+
+// O botão "Abrir o FireCheck" do painel do FireHub entra sem senha: o servidor
+// do FireHub pede um bilhete (/firehub/link-de-entrada, com a chave da ligação)
+// e o navegador o troca pelo login (/firehub/entrar). O bilhete vale 2 minutos
+// e é assinado com um segredo DERIVADO do JWT_SECRET: com o mesmo segredo ele
+// passaria por token de sessão em authenticateToken.
+const SEGREDO_DA_ENTRADA_PELO_FIREHUB = crypto.createHash('sha256').update(`${JWT_SECRET}:entrada-pelo-firehub`).digest('hex');
+
+// O que o login faz depois que a senha confere: a conta paga pelo FireHub
+// relê o que está ligado lá, a conta parada não entra e quem entra sai com o
+// token. Também é a régua da entrada pelo link do FireHub (/firehub/entrar),
+// que não tem senha. Devolve { status, corpo } para a rota responder.
+async function concluirLogin(user) {
+  // ── Conta paga pelo boleto do FireHub: o que vale é o de lá, agora ──
+  if (user.role !== 'master' && user.store) {
+    const { rows: dono } = await pool.query(
+      "SELECT cobranca_firehub FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
+      [user.store]
+    );
+    if (dono[0]?.cobranca_firehub === true) {
+      await sincronizarComFirehub(user.store);
+      const { rows: depois } = await pool.query(
+        "SELECT status, firehub_motivo FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
+        [user.store]
+      );
+      const msg = depois[0]?.status === 'blocked' ? mensagemDoFirehub(depois[0].firehub_motivo, user.role === 'admin') : null;
+      if (msg) return { status: 403, corpo: { status: 'error', firehub: true, error: msg } };
+      // O dono sai com o plano e as chaves que o FireHub acabou de dar.
+      if (user.role === 'admin') {
+        const { rows: relido } = await pool.query('SELECT * FROM users WHERE id = $1', [user.id]);
+        if (relido[0]) Object.assign(user, relido[0]);
+      }
+    }
+  }
+
+  // ── Verificação de Bloqueio ──────────────────────────
+  // Funcionários herdam o status do admin da loja
+  if (user.role === 'funcionario' || user.role === 'employee' || user.role === 'gestor') {
+    const { rows: admins } = await pool.query(
+      "SELECT status, created_at, expiration_date, trial_ends_at FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master') LIMIT 1",
+      [user.store]
+    );
+    if (admins.length > 0) {
+      const adm = admins[0];
+      if (adm.status === 'blocked') {
+        return { status: 403, corpo: { status: 'error', error: 'A conta da sua empresa foi suspensa. Entre em contato com o administrador.' } };
+      }
+      if (adm.status === 'pending') {
+        return { status: 403, corpo: { status: 'error', error: 'O pagamento da sua empresa está pendente. Solicite ao administrador que regularize.' } };
+      }
+      if (adm.status === 'trial' && trialExpirado(adm)) {
+        return { status: 403, corpo: { status: 'error', error: 'O período de teste da sua empresa expirou. Peça ao administrador para assinar um plano.' } };
+      }
+      if (adm.status === 'active' && adm.expiration_date) {
+        if (new Date(adm.expiration_date) < new Date()) {
+          return { status: 403, corpo: { status: 'error', error: 'O plano da sua empresa expirou. Solicite renovação ao administrador.' } };
+        }
+      }
+    }
+  } else if (user.role !== 'master') {
+    if (user.status === 'blocked') {
+      return { status: 403, corpo: { status: 'error', error: 'Sua conta foi suspensa. Entre em contato pelo WhatsApp para regularizar.' } };
+    }
+    if (user.status === 'pending') {
+      return { status: 403, corpo: { status: 'error', error: 'Seu pagamento está pendente. Finalize o pagamento para acessar o sistema.' } };
+    }
+    if (user.status === 'trial' && trialExpirado(user)) {
+      return { status: 403, corpo: { status: 'error', plan_expired: true, cakto_afiliado: user.cakto_afiliado || null, error: 'Seu período de teste expirou. Assine um plano para continuar usando o FireCheck.' } };
+    }
+    if (user.status === 'active' && user.expiration_date) {
+      if (new Date(user.expiration_date) < new Date()) {
+        return { status: 403, corpo: { status: 'error', plan_expired: true, error: 'Seu plano expirou. Renove sua assinatura para continuar usando o sistema.' } };
+      }
+    }
+  }
+
+  // ── Gerar JWT Token ──
+  const tokenPayload = { id: user.id, email: user.email, role: user.role, store: user.store };
+  const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRY });
+
+  // ── Retornar SEM senha ──
+  const { password: _, ...safeUser } = user;
+  return { status: 200, corpo: { status: 'success', token, user: safeUser } };
+}
+
 // Checklist desligado numa conta paga pelo FireHub (só o ponto ligado).
 async function checklistDesligadoNaLoja(store) {
   if (!store) return false;
@@ -3115,6 +3646,92 @@ function linhaDoEspelho(d) {
     saldo: d.saldo_min !== null && (d.saldo_min !== 0 || d.trabalhado_min) ? saldoDoPonto(d.saldo_min) : '',
     ocorrencia,
   };
+}
+
+// ── Resumo diário do ponto no WhatsApp (chave "Fechamento Diário de Ponto") ──
+//
+// A chave existia na tela de Notificações e na mensagem de boas-vindas, mas
+// nada era enviado (achado em 30/10/2026). Sai de manhã (cron
+// /api/cron/ponto-diario), com o dia ANTERIOR inteiro: loja que fecha depois da
+// meia-noite ainda tem saída para bater quando o "fim do dia" chega. O cálculo
+// é o mesmo do banco de horas e do espelho do contador (calcularBancoDeHoras +
+// linhaDoEspelho), para o número do WhatsApp bater com o do PDF.
+let resumosDoPontoProntos = false;
+async function garantirResumosDoPonto() {
+  if (resumosDoPontoProntos) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ponto_resumos_enviados (
+      store_chave TEXT NOT NULL,
+      dia DATE NOT NULL,
+      enviado_em TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (store_chave, dia)
+    )
+  `);
+  resumosDoPontoProntos = true;
+}
+
+// ── "Já avisei": uma vez por loja, dia e tipo de aviso ──────────────────────
+//
+// Os crons de ausência de ponto e de checklist atrasado não gravavam nada: cada
+// chamada repetia o WhatsApp para todos os donos (a rota fica aberta enquanto
+// CRON_SECRET não existe, e a Vercel pode chamar duas vezes). Aviso repetido é o
+// que derruba número de WhatsApp. `tipo` carrega o que torna o aviso o MESMO
+// (ex.: o checklist, ou o conjunto de ausentes); a chave primária faz o resto.
+let avisosEnviadosProntos = false;
+async function garantirAvisosEnviados() {
+  if (avisosEnviadosProntos) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS avisos_enviados (
+      store_chave TEXT NOT NULL,
+      dia DATE NOT NULL,
+      tipo TEXT NOT NULL,
+      enviado_em TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (store_chave, dia, tipo)
+    )
+  `);
+  avisosEnviadosProntos = true;
+}
+/** true se este aviso AINDA NÃO tinha saído (e agora fica registrado); false se já saiu. */
+async function reservarAviso(store, dia, tipo) {
+  await garantirAvisosEnviados();
+  const { rowCount } = await pool.query(
+    'INSERT INTO avisos_enviados (store_chave, dia, tipo) VALUES (LOWER(TRIM($1)), $2, $3) ON CONFLICT DO NOTHING',
+    [store, dia, tipo]
+  );
+  return rowCount > 0;
+}
+
+/** Texto do resumo de um dia da loja, ou null quando ninguém tinha nada no dia. */
+function textoDoResumoDoPonto(store, dia, funcionarios) {
+  const linhas = [];
+  let faltas = 0, incompletos = 0;
+  for (const f of funcionarios) {
+    const d = f.dias.find(x => x.data === dia);
+    if (!d) continue; // antes da primeira batida dessa pessoa
+    if (!d.batidas.length && !d.falta && !d.abono && !d.incompleto) continue; // folga sem batida
+    const l = linhaDoEspelho(d);
+    // O "*" da batida ajustada à mão fecharia o negrito do WhatsApp.
+    const batidas = l.batidas.map(b => b.replace(/\*$/, ' (ajustada)')).join(' · ');
+    let texto = `• *${f.nome}*: ` + (batidas || '');
+    if (d.falta) { texto += `❌ Falta`; faltas++; }
+    else if (d.incompleto) { texto += ` — ⚠️ Batida faltando`; incompletos++; }
+    else {
+      if (l.trabalhado) texto += ` = ${l.trabalhado}`;
+      if (l.saldo) texto += ` (saldo ${l.saldo})`;
+      if (d.abono) texto += `${batidas ? ' — ' : ''}📄 ${l.ocorrencia}`;
+    }
+    linhas.push(texto);
+  }
+  if (!linhas.length) return null;
+  const [a, m, dd] = dia.split('-').map(Number);
+  const semana = SEMANA_DO_PONTO[new Date(Date.UTC(a, m - 1, dd)).getUTCDay()];
+  const rodape = [`${linhas.length} pessoa(s)`];
+  if (faltas) rodape.push(`${faltas} falta(s)`);
+  if (incompletos) rodape.push(`${incompletos} com batida faltando`);
+  return `📊 *FireCheck - Ponto de ${semana}, ${dataBRdoPonto(dia).slice(0, 5)}*\n` +
+    `Loja *${store}*\n\n` +
+    linhas.join('\n') +
+    `\n\n${rodape.join(' · ')}`;
 }
 
 /** Planilha do fechamento: uma linha por funcionário e dia, mais a linha de total de cada um. */
@@ -3415,7 +4032,7 @@ async function enviarFechamentoDoPonto({ store, inicio, fim, parcial = false, en
   }
 
   try {
-    const tz = dono.timezone || 'America/Sao_Paulo';
+    const tz = fusoDaLoja(dono.timezone);
     const dados = await calcularBancoDeHoras(pool, loja, { inicio, fim, tz });
     if (!dados.funcionarios.some(f => f.dias.some(d => d.batidas.length > 0))) {
       const motivo = 'Nenhuma batida de ponto no período: não há o que mandar ao contador.';
@@ -3474,6 +4091,7 @@ export default async function handler(req, res) {
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS tasks TEXT');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS recurrence TEXT');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS scheduled_date TEXT');
+      await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS janela_dias INTEGER');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS require_selfie BOOLEAN DEFAULT FALSE');
       await pool.query('ALTER TABLE checklists ADD COLUMN IF NOT EXISTS weekdays TEXT');
       await pool.query('ALTER TABLE checklist_submissions ADD COLUMN IF NOT EXISTS checklist_id INTEGER');
@@ -3575,6 +4193,11 @@ export default async function handler(req, res) {
       );
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_ocorrencia BOOLEAN DEFAULT TRUE");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_descarte BOOLEAN DEFAULT TRUE");
+      // A Auditoria em Tempo Real (GET /api/submissions) lê estas duas colunas.
+      // Antes só nasciam dentro de POST /api/resolve-submission: banco novo dava
+      // 500 no dashboard até alguém dar a primeira baixa.
+      await pool.query("ALTER TABLE checklist_submissions ADD COLUMN IF NOT EXISTS resolved_by VARCHAR(255)");
+      await pool.query("ALTER TABLE checklist_submissions ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ");
       // ── Cota de Checklists ──
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS checklist_limit INTEGER DEFAULT 300");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS checklists_used INTEGER DEFAULT 0");
@@ -3585,6 +4208,8 @@ export default async function handler(req, res) {
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS ponto_last_worked_day TIMESTAMP");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cakto_subscription_id VARCHAR(100)");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cakto_ponto_subscription_id VARCHAR(100)");
+      // Código do afiliado da Cakto que trouxe o cliente pelo site (ver src/afiliado.js).
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS cakto_afiliado VARCHAR(40)");
       // ── Módulos pagos pelo boleto do FireHub (sincronizarComFirehub) ──
       // checklists_active só vale para quem segue o FireHub: as contas da Cakto
       // e dos códigos nunca tiveram chave de checklist e continuam como estão.
@@ -3664,6 +4289,14 @@ export default async function handler(req, res) {
       `);
       await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS clicked_cta BOOLEAN DEFAULT FALSE");
       await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS clicked_button VARCHAR(255)");
+      // Painel de conversão do site (21/11/2026): clicked_button guarda só o ÚLTIMO
+      // clique (o play do vídeo apagava o "assinar"); estas colunas não se perdem.
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS checkout_plan VARCHAR(40)");
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS clicou_planos BOOLEAN DEFAULT FALSE");
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS clicou_whatsapp BOOLEAN DEFAULT FALSE");
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS anuncio VARCHAR(150)");
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS deu_play BOOLEAN DEFAULT FALSE");
+      await pool.query("ALTER TABLE quiz_responses ADD COLUMN IF NOT EXISTS video_ate_o_fim BOOLEAN DEFAULT FALSE");
       await pool.query(`
         CREATE TABLE IF NOT EXISTS behavior_events (
           id SERIAL PRIMARY KEY,
@@ -3801,6 +4434,9 @@ export default async function handler(req, res) {
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_ponto_diario BOOLEAN DEFAULT TRUE");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_ponto_ausencia BOOLEAN DEFAULT TRUE");
       await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_checklist_aprovado BOOLEAN DEFAULT TRUE");
+      // Quando o telefone (ou o WhatsApp) do cadastro mudou pela última vez: o
+      // "esqueci minha senha" não manda senha para um número trocado há pouco.
+      await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_changed_at TIMESTAMPTZ");
       // ── Tabela de Veículos e melhorias de checklists ──
       await pool.query(`
         CREATE TABLE IF NOT EXISTS vehicles (
@@ -4036,87 +4672,22 @@ export default async function handler(req, res) {
             }
           }
 
+          // Dono de loja do FireHub: a senha de lá também entra (senhaDoFirehubConfere).
+          if (!passwordMatch) passwordMatch = await senhaDoFirehubConfere(user, password);
+
           if (!passwordMatch) {
             registerLoginFailure(rlKey);
             return res.status(401).json({ status: 'error', error: 'E-mail ou senha incorretos.' });
           }
 
-          // ── Conta paga pelo boleto do FireHub: o que vale é o de lá, agora ──
-          if (user.role !== 'master' && user.store) {
-            const { rows: dono } = await pool.query(
-              "SELECT cobranca_firehub FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
-              [user.store]
-            );
-            if (dono[0]?.cobranca_firehub === true) {
-              await sincronizarComFirehub(user.store);
-              const { rows: depois } = await pool.query(
-                "SELECT status, firehub_motivo FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
-                [user.store]
-              );
-              const msg = depois[0]?.status === 'blocked' ? mensagemDoFirehub(depois[0].firehub_motivo, user.role === 'admin') : null;
-              if (msg) return res.status(403).json({ status: 'error', firehub: true, error: msg });
-              // O dono sai com o plano e as chaves que o FireHub acabou de dar.
-              if (user.role === 'admin') {
-                const { rows: relido } = await pool.query('SELECT * FROM users WHERE id = $1', [user.id]);
-                if (relido[0]) Object.assign(user, relido[0]);
-              }
-            }
-          }
-
-          // ── Verificação de Bloqueio ──────────────────────────
-          // Funcionários herdam o status do admin da loja
-          if (user.role === 'funcionario' || user.role === 'employee' || user.role === 'gestor') {
-            const { rows: admins } = await pool.query(
-              "SELECT status, created_at, expiration_date, trial_ends_at FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master') LIMIT 1",
-              [user.store]
-            );
-            if (admins.length > 0) {
-              const adm = admins[0];
-              if (adm.status === 'blocked') {
-                return res.status(403).json({ status: 'error', error: 'A conta da sua empresa foi suspensa. Entre em contato com o administrador.' });
-              }
-              if (adm.status === 'pending') {
-                return res.status(403).json({ status: 'error', error: 'O pagamento da sua empresa está pendente. Solicite ao administrador que regularize.' });
-              }
-              if (adm.status === 'trial' && trialExpirado(adm)) {
-                return res.status(403).json({ status: 'error', error: 'O período de teste da sua empresa expirou. Peça ao administrador para assinar um plano.' });
-              }
-              if (adm.status === 'active' && adm.expiration_date) {
-                if (new Date(adm.expiration_date) < new Date()) {
-                  return res.status(403).json({ status: 'error', error: 'O plano da sua empresa expirou. Solicite renovação ao administrador.' });
-                }
-              }
-            }
-          } else if (user.role !== 'master') {
-            if (user.status === 'blocked') {
-              return res.status(403).json({ status: 'error', error: 'Sua conta foi suspensa. Entre em contato pelo WhatsApp para regularizar.' });
-            }
-            if (user.status === 'pending') {
-              return res.status(403).json({ status: 'error', error: 'Seu pagamento está pendente. Finalize o pagamento para acessar o sistema.' });
-            }
-            if (user.status === 'trial' && trialExpirado(user)) {
-              return res.status(403).json({ status: 'error', plan_expired: true, error: 'Seu período de teste expirou. Assine um plano para continuar usando o FireCheck.' });
-            }
-            if (user.status === 'active' && user.expiration_date) {
-              if (new Date(user.expiration_date) < new Date()) {
-                return res.status(403).json({ status: 'error', plan_expired: true, error: 'Seu plano expirou. Renove sua assinatura para continuar usando o sistema.' });
-              }
-            }
-          }
+          const saida = await concluirLogin(user);
+          if (saida.status !== 200) return res.status(saida.status).json(saida.corpo);
 
           // Autenticou: zera o histórico de falhas dessa origem para este e-mail.
           clearLoginFailures(rlKey);
-
-          // ── Gerar JWT Token ──
           // Quem acerta a senha sai do castigo do freio de tentativas.
           limparFreioDaConta(rlKey);
-
-          const tokenPayload = { id: user.id, email: user.email, role: user.role, store: user.store };
-          const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: JWT_EXPIRY });
-
-          // ── Retornar SEM senha ──
-          const { password: _, ...safeUser } = user;
-          return res.status(200).json({ status: 'success', token, user: safeUser });
+          return res.status(200).json(saida.corpo);
         }
         // E-mail não existe: conta como falha, senão a enumeração de e-mails fica ilimitada.
         registerLoginFailure(rlKey);
@@ -4132,6 +4703,11 @@ export default async function handler(req, res) {
       if (authUser.role !== 'master') {
         const { rows: userRows } = await pool.query('SELECT store FROM users WHERE id = $1', [authUser.id]);
         if (userRows.length > 0) store = userRows[0].store;
+      }
+      // Sem loja no cadastro, o filtro de loja sumia e as contas somavam TODAS as
+      // lojas. Só o master olha sem escolher uma.
+      if (authUser.role !== 'master' && (!store || store === 'undefined' || store === 'null')) {
+        return res.status(200).json({ checklistsHoje: 0, concluidos: 0, alertasIA: 0, colaboradores: 0, conformidade: 100 });
       }
       const start = searchParams.get('start');
       const end = searchParams.get('end');
@@ -4171,12 +4747,40 @@ export default async function handler(req, res) {
         colabParams.push(store);
       }
       const colabCount = await pool.query(colabQuery, colabParams);
+      // Conformidade de cada um dos últimos 7 dias de SP (colunas do velocímetro do
+      // painel). Mesma régua do período: apontado pela IA e sem baixa = não conforme.
+      const temLoja = store && store !== 'undefined' && store !== 'null';
+      const seteDiasAtras = new Date(diaDeSaoPaulo() + 'T00:00:00-03:00');
+      seteDiasAtras.setUTCDate(seteDiasAtras.getUTCDate() - 6);
+      const semana = await pool.query(
+        'SELECT feedback_info, resolved, created_at FROM checklist_submissions WHERE created_at BETWEEN $1 AND $2' + (temLoja ? ' AND LOWER(TRIM(store)) = LOWER(TRIM($3))' : ''),
+        [inicioDoDiaEmUTC(seteDiasAtras.toISOString().slice(0, 10)), fimDoDiaSPemUTC(), ...(temLoja ? [store] : [])]
+      );
+      const porDia = {};
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(seteDiasAtras); d.setUTCDate(d.getUTCDate() + i);
+        porDia[d.toISOString().slice(0, 10)] = { total: 0, alertas: 0 };
+      }
+      semana.rows.forEach(row => {
+        const dia = new Date(row.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+        if (!porDia[dia]) return;
+        porDia[dia].total++;
+        if (row.resolved) return;
+        try {
+          const feedback = typeof row.feedback_info === 'string' ? JSON.parse(row.feedback_info) : (row.feedback_info || {});
+          if (Object.values(feedback).some(f => f?.status === 'warning' || f?.status === 'error')) porDia[dia].alertas++;
+        } catch (e) { }
+      });
+      const ultimos7 = Object.entries(porDia).map(([dia, d]) => ({
+        dia, total: d.total, conformidade: d.total > 0 ? Math.round(((d.total - d.alertas) / d.total) * 100) : null,
+      }));
       return res.status(200).json({
         checklistsHoje: parseInt(todayCount.rows[0].count),
         concluidos: subQuery.rows.length,
         alertasIA: alertasCount,
         colaboradores: parseInt(colabCount.rows[0].count),
-        conformidade: subQuery.rows.length > 0 ? Math.round(((subQuery.rows.length - alertasCount) / subQuery.rows.length) * 100) : 100
+        conformidade: subQuery.rows.length > 0 ? Math.round(((subQuery.rows.length - alertasCount) / subQuery.rows.length) * 100) : 100,
+        ultimos7,
       });
     }
 
@@ -4207,7 +4811,7 @@ export default async function handler(req, res) {
       }
 
       if (method === 'POST') {
-        const { id, title, store, tasks, recurrence, scheduledDate, requireSelfie, weekdays, category, requireSignature, assetLinkType, assignedTo } = req.body;
+        const { id, title, store, tasks, recurrence, scheduledDate, requireSelfie, weekdays, category, requireSignature, assetLinkType, assignedTo, janelaDias } = req.body;
 
         // Criar e editar checklist é ação de quem administra. Antes bastava um
         // token válido de qualquer papel — um funcionário podia reescrever
@@ -4226,8 +4830,10 @@ export default async function handler(req, res) {
         // Ao editar, confirma que o checklist é mesmo da loja de quem está editando.
         // O UPDATE abaixo filtra apenas por id, e os ids são sequenciais: sem esta
         // checagem dava para alterar o checklist de qualquer outro cliente.
+        let atribuidosAntes = null;
         if (id) {
-          const { rows: dono } = await pool.query('SELECT store FROM checklists WHERE id = $1', [id]);
+          const { rows: dono } = await pool.query('SELECT store, assigned_to FROM checklists WHERE id = $1', [id]);
+          atribuidosAntes = dono[0]?.assigned_to ?? null;
           if (dono.length === 0) {
             return res.status(404).json({ error: 'Checklist não encontrado.' });
           }
@@ -4249,21 +4855,27 @@ export default async function handler(req, res) {
               if (Array.isArray(parsed) && parsed.length > 0) {
                 assignedToVal = JSON.stringify(parsed);
               }
-            } catch(e) {}
+            } catch(e) {
+              // JSON quebrado virava "toda a equipe" em silêncio: o checklist de
+              // uma pessoa passava a aparecer para todos. Recusa em vez de adivinhar.
+              return res.status(400).json({ error: 'assignedTo inválido: envie uma lista de e-mails.' });
+            }
           }
         }
 
         if (id) {
           const { rows } = await pool.query(
-            'UPDATE checklists SET title = $1, store = $2, tasks = $3, recurrence = $4, scheduled_date = $5, require_selfie = $6, weekdays = $7, category = $8, require_signature = $9, asset_link_type = $10, assigned_to = $12 WHERE id = $11 RETURNING *',
-            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, id, assignedToVal]
+            'UPDATE checklists SET title = $1, store = $2, tasks = $3, recurrence = $4, scheduled_date = $5, require_selfie = $6, weekdays = $7, category = $8, require_signature = $9, asset_link_type = $10, assigned_to = $12, janela_dias = $13 WHERE id = $11 RETURNING *',
+            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, id, assignedToVal, janelaDiasValida(janelaDias)]
           );
+          await avisarNovosAtribuidos({ store: lojaDono, antes: atribuidosAntes, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
         } else {
           const { rows } = await pool.query(
-            'INSERT INTO checklists (title, store, tasks, recurrence, scheduled_date, require_selfie, weekdays, category, require_signature, asset_link_type, assigned_to) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *',
-            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, assignedToVal]
+            'INSERT INTO checklists (title, store, tasks, recurrence, scheduled_date, require_selfie, weekdays, category, require_signature, asset_link_type, assigned_to, janela_dias) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *',
+            [title, lojaDono, JSON.stringify(tasks), recurrence, scheduledDate, requireSelfie || false, weekdays ? JSON.stringify(weekdays) : null, category || 'geral', requireSignature || false, assetLinkType || null, assignedToVal, janelaDiasValida(janelaDias)]
           );
+          await avisarNovosAtribuidos({ store: lojaDono, antes: null, depois: assignedToVal, titulo: title, tipo: 'checklist' });
           return res.status(200).json(rows[0]);
         }
       }
@@ -4295,6 +4907,16 @@ export default async function handler(req, res) {
       const { rows: checklists } = await pool.query(checklistsQuery, checklistsParams);
       const { rows: todaySubs } = await pool.query(todaySubsQuery, todaySubsParams);
       const { rows: everSubs } = await pool.query(everSubsQuery, everSubsParams);
+
+      // Checklist com janela de preenchimento vale por vários dias: quem já enviou
+      // dentro da janela atual não precisa enviar de novo. Olha os últimos 31 dias.
+      const desdeJanelaUTC = diaDeSaoPaulo(new Date(Date.now() - 31 * 86400000)) + ' 03:00:00';
+      const { rows: janelaSubs } = await pool.query(
+        store
+          ? 'SELECT checklist_id, employee_name, created_at FROM checklist_submissions WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND created_at >= $2'
+          : 'SELECT checklist_id, employee_name, created_at FROM checklist_submissions WHERE created_at >= $1',
+        store ? [store, desdeJanelaUTC] : [desdeJanelaUTC]
+      );
 
       const dayMap = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
       // O dia da semana é o de SÃO PAULO: com getDay() (UTC na Vercel), a
@@ -4356,6 +4978,15 @@ export default async function handler(req, res) {
       };
 
       return res.status(200).json(checklists.map(r => {
+        // Janela de preenchimento (semanal/mensal/trimestral/semestral com N dias):
+        // aparece do dia da repetição até N dias depois, e só some quando fecha.
+        let inicioJanela = null;
+        const comJanela = !!janelaDiasValida(r.janela_dias) && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence) && !!ancoraDe(r);
+        if (comJanela) {
+          inicioJanela = inicioDaJanela({ recurrence: r.recurrence, ancoraISO: ancoraDe(r), janelaDias: r.janela_dias, hojeISO });
+          if (filterToday && !inicioJanela) return null;
+        }
+
         if (filterToday && r.recurrence === 'weekdays') {
           let dias = [];
           try {
@@ -4369,7 +5000,7 @@ export default async function handler(req, res) {
         // se comportavam como 'daily', e o lojista via todo dia um checklist que
         // configurou como semanal ou mensal. O mesmo valia para a "Data de
         // Execução", que era obrigatória e ignorada.
-        if (filterToday && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence)) {
+        if (filterToday && !comJanela && ['weekly', 'monthly', 'quarterly', 'semiannual'].includes(r.recurrence)) {
           const ancora = ancoraDe(r);
           if (ancora) {
             const [aAno, aMes, aDia] = ancora.split('-').map(Number);
@@ -4438,6 +5069,10 @@ export default async function handler(req, res) {
         if (r.recurrence === 'unico' || r.recurrence === '') {
           const sub = everSubs.find(s => s.checklist_id === r.id);
           if (sub) { isCompleted = true; completedBy = sub.employee_name; }
+        } else if (inicioJanela) {
+          const desde = inicioJanela + ' 03:00:00';
+          const sub = janelaSubs.find(s => s.checklist_id === r.id && (s.created_at instanceof Date ? s.created_at.toISOString().replace('T', ' ') : String(s.created_at)) >= desde);
+          if (sub) { isCompleted = true; completedBy = sub.employee_name; }
         } else {
           const sub = todaySubs.find(s => s.checklist_id === r.id);
           if (sub) { isCompleted = true; completedBy = sub.employee_name; }
@@ -4459,7 +5094,9 @@ export default async function handler(req, res) {
           weekdays: wk, 
           completedToday: isCompleted, 
           completedBy, 
-          assigned_to: assignedList 
+          assigned_to: assignedList,
+          janelaDias: janelaDiasValida(r.janela_dias),
+          janelaInicio: inicioJanela
         };
       }).filter(Boolean));
     }
@@ -4470,7 +5107,12 @@ export default async function handler(req, res) {
       if (method === 'POST') {
         const { vehicleId } = req.body;
         if (!vehicleId) return res.status(400).json({ error: 'vehicleId obrigatório.' });
-        await pool.query('UPDATE vehicles SET last_requested_at = NOW() WHERE id = $1', [vehicleId]);
+        // O veículo tem que ser da loja de quem pede: com o id solto, qualquer
+        // conta marcava a solicitação em veículo de outro cliente.
+        const { rowCount: veiculoDaLoja } = authUser.role === 'master'
+          ? await pool.query('UPDATE vehicles SET last_requested_at = NOW() WHERE id = $1', [vehicleId])
+          : await pool.query('UPDATE vehicles SET last_requested_at = NOW() WHERE id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2))', [vehicleId, authUser.store || '']);
+        if (veiculoDaLoja === 0) return res.status(404).json({ error: 'Veículo não encontrado nesta loja.' });
         return res.status(200).json({ success: true });
       }
       return res.status(405).json({ error: 'Método não permitido.' });
@@ -4537,8 +5179,8 @@ export default async function handler(req, res) {
       const todayStart = inicioDoDiaSPemUTC();
       let queryStr = `
         SELECT v.*, u.name as employee_name,
-               (SELECT cs.employee_name FROM checklist_submissions cs WHERE cs.vehicle_id = v.id AND cs.created_at >= $1 LIMIT 1) as completed_by,
-               EXISTS(SELECT 1 FROM checklist_submissions cs WHERE cs.vehicle_id = v.id AND cs.created_at >= $1) as completed_today
+               (SELECT cs.employee_name FROM checklist_submissions cs WHERE cs.vehicle_id = v.id AND LOWER(TRIM(cs.store)) = LOWER(TRIM(v.store)) AND cs.created_at >= $1 LIMIT 1) as completed_by,
+               EXISTS(SELECT 1 FROM checklist_submissions cs WHERE cs.vehicle_id = v.id AND LOWER(TRIM(cs.store)) = LOWER(TRIM(v.store)) AND cs.created_at >= $1) as completed_today
         FROM vehicles v 
         LEFT JOIN users u ON v.employee_id = u.id
       `;
@@ -4828,6 +5470,11 @@ export default async function handler(req, res) {
         const deleteMatch = pathname.match(/\/api\/shopping\/(\d+)/);
         if (deleteMatch) {
           if (!authUser) return res.status(401).json({ error: 'Token inválido.' });
+          // Desativar lista é ato de gestão (como excluir checklist): antes bastava
+          // um token de funcionário para sumir com todas as listas da loja.
+          if (!['admin', 'master', 'gestor'].includes(authUser.role)) {
+            return res.status(403).json({ error: 'Somente o administrador ou gestor pode excluir listas de compras.' });
+          }
           // Apagava por id, sem olhar de quem era a lista.
           //
           // E é DESATIVAÇÃO, não DELETE: lista que já teve conferência tem
@@ -4846,6 +5493,12 @@ export default async function handler(req, res) {
       // ── POST: criar/editar lista com itens ──
       if (method === 'POST') {
         if (!authUser) return res.status(401).json({ error: 'Token inválido.' });
+        // Criar e editar lista (itens, mínimos) é ato de gestão. A contagem do
+        // funcionário é /api/shopping/submit e a movimentação de estoque tem
+        // rota e permissão próprias (perm_estoque), acima.
+        if (!['admin', 'master', 'gestor'].includes(authUser.role)) {
+          return res.status(403).json({ error: 'Somente o administrador ou gestor pode criar ou editar listas de compras.' });
+        }
         const { id, title, recurrence, weekdays, scheduledDate, assignedTo, items, category } = req.body;
         const store = authUser.role === 'master' ? req.body.store : authUser.store;
         if (!store) return res.status(400).json({ error: 'Loja obrigatória.' });
@@ -4863,58 +5516,83 @@ export default async function handler(req, res) {
         const assignedStr = assignedTo ? (typeof assignedTo === 'string' ? assignedTo : JSON.stringify(assignedTo)) : null;
         const weekdaysStr = weekdays ? (typeof weekdays === 'string' ? weekdays : JSON.stringify(weekdays)) : null;
 
-        let listId;
-        // Estoque já conferido pelos funcionários, guardado antes de recriar os itens.
-        // Editar a lista apaga e reinsere tudo, e a tela de edição não reenvia esses
-        // valores — sem isto, um simples ajuste no nome de um item jogava fora a
-        // contagem que a equipe tinha acabado de fazer.
-        const estoqueAnterior = new Map();
-        if (id) {
-          const { rows: antigos } = await pool.query(
-            'SELECT name, current_stock FROM shopping_items WHERE shopping_list_id = $1',
-            [id]
-          );
-          for (const a of antigos) {
-            if (a.current_stock !== null && a.current_stock !== undefined) {
-              estoqueAnterior.set(String(a.name || '').trim().toLowerCase(), a.current_stock);
-            }
-          }
-          await pool.query(
-            'UPDATE shopping_lists SET title=$1, recurrence=$2, weekdays=$3, scheduled_date=$4, assigned_to=$5, category=$6 WHERE id=$7',
-            [title, recurrence || 'weekly', weekdaysStr, scheduledDate || null, assignedStr, category || 'compras', id]
-          );
-          listId = id;
-          // Remover itens antigos e inserir novos
-          await pool.query('DELETE FROM shopping_items WHERE shopping_list_id = $1', [listId]);
-        } else {
-          const { rows: newList } = await pool.query(
-            'INSERT INTO shopping_lists (store, title, recurrence, weekdays, scheduled_date, assigned_to, category) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-            [store, title, recurrence || 'weekly', weekdaysStr, scheduledDate || null, assignedStr, category || 'compras']
-          );
-          listId = newList[0].id;
+        // Mínimo que não é número derrubava a edição NO MEIO (erro 22P02 depois de
+        // apagar os itens): a lista ficava vazia. Confere antes de tocar em qualquer coisa.
+        if (Array.isArray(items) && items.some(it => it && it.minStock !== undefined && it.minStock !== null && it.minStock !== '' && !Number.isFinite(Number(it.minStock)))) {
+          return res.status(400).json({ error: 'O estoque mínimo de cada item precisa ser um número.' });
         }
 
-        // Inserir itens
-        if (items && items.length > 0) {
-          for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            // Mantém o estoque conferido quando o item já existia e a tela não o enviou.
-            const enviado = item.currentStock;
-            const temEnviado = enviado !== undefined && enviado !== null && enviado !== '';
-            const estoqueFinal = temEnviado
-              ? enviado
-              : (estoqueAnterior.has(String(item.name || '').trim().toLowerCase())
-                  ? estoqueAnterior.get(String(item.name || '').trim().toLowerCase())
-                  : null);
-            await pool.query(
-              'INSERT INTO shopping_items (shopping_list_id, name, unit, min_stock, current_stock, category, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-              [listId, item.name, item.unit || 'un', item.minStock || 0, estoqueFinal, item.category || 'geral', i]
+        let atribuidosDaListaAntes = null;
+        if (id) {
+          const { rows: antiga } = await pool.query('SELECT assigned_to FROM shopping_lists WHERE id = $1', [id]);
+          atribuidosDaListaAntes = antiga[0]?.assigned_to ?? null;
+        }
+        let listId;
+        // Editar é "apagar os itens e reinseri-los": vai numa transação, para uma
+        // falha no meio (ou um item ruim) não deixar a lista vazia ou pela metade.
+        const cliente = await pool.connect();
+        try {
+          await cliente.query('BEGIN');
+          // Estoque já conferido pelos funcionários, guardado antes de recriar os itens.
+          // Editar a lista apaga e reinsere tudo, e a tela de edição não reenvia esses
+          // valores — sem isto, um simples ajuste no nome de um item jogava fora a
+          // contagem que a equipe tinha acabado de fazer.
+          const estoqueAnterior = new Map();
+          if (id) {
+            const { rows: antigos } = await cliente.query(
+              'SELECT name, current_stock FROM shopping_items WHERE shopping_list_id = $1',
+              [id]
             );
+            for (const a of antigos) {
+              if (a.current_stock !== null && a.current_stock !== undefined) {
+                estoqueAnterior.set(String(a.name || '').trim().toLowerCase(), a.current_stock);
+              }
+            }
+            await cliente.query(
+              'UPDATE shopping_lists SET title=$1, recurrence=$2, weekdays=$3, scheduled_date=$4, assigned_to=$5, category=$6 WHERE id=$7',
+              [title, recurrence || 'weekly', weekdaysStr, scheduledDate || null, assignedStr, category || 'compras', id]
+            );
+            listId = id;
+            // Remover itens antigos e inserir novos
+            await cliente.query('DELETE FROM shopping_items WHERE shopping_list_id = $1', [listId]);
+          } else {
+            const { rows: newList } = await cliente.query(
+              'INSERT INTO shopping_lists (store, title, recurrence, weekdays, scheduled_date, assigned_to, category) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+              [store, title, recurrence || 'weekly', weekdaysStr, scheduledDate || null, assignedStr, category || 'compras']
+            );
+            listId = newList[0].id;
           }
+
+          // Inserir itens
+          if (items && items.length > 0) {
+            for (let i = 0; i < items.length; i++) {
+              const item = items[i];
+              // Mantém o estoque conferido quando o item já existia e a tela não o enviou.
+              const enviado = item.currentStock;
+              const temEnviado = enviado !== undefined && enviado !== null && enviado !== '';
+              const estoqueFinal = temEnviado
+                ? enviado
+                : (estoqueAnterior.has(String(item.name || '').trim().toLowerCase())
+                    ? estoqueAnterior.get(String(item.name || '').trim().toLowerCase())
+                    : null);
+              await cliente.query(
+                'INSERT INTO shopping_items (shopping_list_id, name, unit, min_stock, current_stock, category, sort_order) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+                [listId, item.name, item.unit || 'un', item.minStock || 0, estoqueFinal, item.category || 'geral', i]
+              );
+            }
+          }
+
+          await cliente.query('COMMIT');
+        } catch (erroDaEdicao) {
+          await cliente.query('ROLLBACK').catch(() => {});
+          throw erroDaEdicao;
+        } finally {
+          cliente.release();
         }
 
         const { rows: result } = await pool.query('SELECT * FROM shopping_lists WHERE id = $1', [listId]);
         const { rows: resultItems } = await pool.query('SELECT * FROM shopping_items WHERE shopping_list_id = $1 ORDER BY sort_order', [listId]);
+        await avisarNovosAtribuidos({ store: result[0]?.store || store, antes: atribuidosDaListaAntes, depois: assignedStr, titulo: title, tipo: 'lista' });
         return res.status(200).json({ ...result[0], items: resultItems });
       }
 
@@ -5047,11 +5725,16 @@ export default async function handler(req, res) {
             }
           }
 
-          console.log('[CAKTO WEBHOOK] Recebido:', JSON.stringify(payload));
+          // O segredo do webhook viaja no corpo (payload.secret): não pode ir para
+          // o log da Vercel nem para o banco, de onde quem lesse o forjaria.
+          const payloadParaLog = payload && typeof payload === 'object'
+            ? { ...payload, secret: undefined, ...(payload.data && typeof payload.data === 'object' ? { data: { ...payload.data, secret: undefined } } : {}) }
+            : payload;
+          console.log('[CAKTO WEBHOOK] Recebido:', JSON.stringify(payloadParaLog));
           // Guarda o que a Cakto mandou. Sem isto não havia como saber o nome do
           // produto quando uma venda não liberava o plano certo (Pet Nature, 03/10).
           try {
-            await pool.query('INSERT INTO webhook_logs (payload, created_at) VALUES ($1, NOW())', [JSON.stringify(payload ?? null)]);
+            await pool.query('INSERT INTO webhook_logs (payload, created_at) VALUES ($1, NOW())', [JSON.stringify(payloadParaLog ?? null)]);
           } catch (erroDoLog) {
             console.warn('[CAKTO WEBHOOK] Não gravei o payload em webhook_logs:', erroDoLog?.message);
           }
@@ -5071,20 +5754,30 @@ export default async function handler(req, res) {
 
           // Regra de Bloqueio/Liberação
           // Se o pagamento for aprovado, pago, ou assinatura ativa
-          const activeStatuses = ['paid', 'approved', 'authorized', 'active', 'charge.paid', 'subscription.active'];
-          const blockedStatuses = ['refunded', 'chargeback', 'refused', 'canceled', 'overdue', 'charge.refunded', 'subscription.canceled'];
+          const activeStatuses = ['paid', 'approved', 'authorized', 'active'];
+          const blockedStatuses = ['refunded', 'chargeback', 'chargedback', 'refused', 'canceled', 'cancelled', 'overdue'];
 
-          const lowerStatus = String(status).toLowerCase();
+          // O status é comparado por PALAVRA inteira (o evento da Cakto vem como
+          // "purchase_approved", "charge.paid", "subscription.canceled"...). Com
+          // substring, "unpaid", "disapproved", "unauthorized" e "inactive"
+          // ativavam a conta e renovavam 30/365 dias: contêm "paid", "approved",
+          // "authorized" e "active".
+          const palavrasDoStatus = String(status).toLowerCase().split(/[^a-z]+/).filter(Boolean);
 
           let newStatus = null;
-          if (activeStatuses.some(s => lowerStatus.includes(s))) newStatus = 'active';
-          if (blockedStatuses.some(s => lowerStatus.includes(s))) newStatus = 'blocked';
+          if (activeStatuses.some(s => palavrasDoStatus.includes(s))) newStatus = 'active';
+          if (blockedStatuses.some(s => palavrasDoStatus.includes(s))) newStatus = 'blocked';
 
           // Adiciona a coluna para expiração do módulo de câmeras se não existir
           await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS camera_expiration TIMESTAMP");
 
           if (newStatus === 'active') {
             const productName = payload?.data?.product?.name || payload?.product?.name || '';
+            // O plano está no nome da OFERTA (data.offer.name): todas as ofertas do FireCheck
+            // ficam no produto "FireCheck Assinatura" — "FireCheck - Anual", "FireCheck Até 10
+            // pessoas - Mensal"... Só com o nome do produto, o anual valia 30 dias e o plano
+            // caía no padrão 'pro' (15 colaboradores em vez de 30).
+            const nomeDaOferta = payload?.data?.offer?.name || payload?.offer?.name || '';
             const isCameraModule = String(productName).toLowerCase().includes('camera') || String(productName).toLowerCase().includes('câmera');
 
             // Verifica se o usuário já existe
@@ -5096,7 +5789,7 @@ export default async function handler(req, res) {
                 const customerPhone = payload?.data?.customer?.phone || payload?.customer?.phone || payload?.phone || '';
                 
                 let detectedPlan = 'pro';
-                const lowerProduct = productName.toLowerCase();
+                const lowerProduct = `${productName} ${nomeDaOferta}`.toLowerCase();
                 // Reconhece PRIMEIRO os produtos vendidos hoje na landing page.
                 // Sem isto, "Combo Tudo em 1" e "Só Ponto Eletrônico" nao casavam com
                 // nenhuma regra e caiam no padrao 'pro': quem comprava o Combo ficava
@@ -5105,9 +5798,11 @@ export default async function handler(req, res) {
                 const ehAnual = lowerProduct.includes('anual');
                 const ehCombo = lowerProduct.includes('combo') || lowerProduct.includes('tudo em 1') || lowerProduct.includes('completo');
                 const ehSoPonto = !ehCombo && (lowerProduct.includes('ponto eletr') || lowerProduct.includes('so ponto') || lowerProduct.includes('só ponto') || lowerProduct.includes('ponto ia'));
-                const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist'));
+                const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist') || lowerProduct.includes('firecheck assinatura'));
 
-                if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
+                // Plano de entrada (R$ 67): o produto da Cakto tem "10 pessoas" no nome.
+                if (/10 pessoas|at[eé] 10/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
+                else if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
                 else if (ehSoPonto) detectedPlan = ehAnual ? 'ponto_anual' : 'ponto_mensal';
                 else if (ehSoChecklist) detectedPlan = ehAnual ? 'checklists_anual' : 'checklists_mensal';
                 // ── Chaves legadas, para produtos antigos ainda ativos na Cakto ──
@@ -5129,20 +5824,34 @@ export default async function handler(req, res) {
                 const senhaInicial = crypto.randomBytes(4).toString('hex').toUpperCase();
                 const defaultPasswordHash = await bcrypt.hash(senhaInicial, 12);
                 
+                // A loja é a CHAVE que separa um cliente do outro. Com 'Minha Empresa'
+                // fixa, dois compradores sem cadastro prévio caíam na mesma loja e
+                // viam checklists, equipe, ponto e câmeras um do outro. Cada conta
+                // nasce com a sua, como no cadastro e no código de ativação; o
+                // cliente renomeia depois no Perfil. Ponto e limites saem do plano,
+                // como em /api/ativar: sem isso o Só Ponto/Combo nascia com o ponto
+                // desligado e os crons e o quiosque ignoravam a loja.
+                const nomeDaLojaNova = `Loja de ${String(customerName).trim() || 'Cliente'}`;
+                const chaveDaLojaNova = await gerarChaveDeLoja(nomeDaLojaNova);
+                const pontoDoPlano = detectedPlan.startsWith('combo') || detectedPlan.startsWith('ponto');
                 await pool.query(`
-                  INSERT INTO users (name, email, password, role, store, status, phone, plan, expiration_date, cakto_subscription_id)
-                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW() + CASE WHEN $9 = true THEN INTERVAL '365 days' ELSE INTERVAL '30 days' END, $10)
+                  INSERT INTO users (name, email, password, role, store, store_name, status, phone, plan, expiration_date, cakto_subscription_id, ponto_active, ponto_limit, checklist_limit)
+                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW() + CASE WHEN $10 = true THEN INTERVAL '365 days' ELSE INTERVAL '30 days' END, $11, $12, $13, $14)
                 `, [
                   customerName,
                   customerEmail,
                   defaultPasswordHash,
                   'admin',
-                  'Minha Empresa',
+                  chaveDaLojaNova,
+                  nomeDaLojaNova,
                   'active',
                   customerPhone,
                   detectedPlan,
                   isAnnual,
-                  subscriptionId
+                  subscriptionId,
+                  pontoDoPlano,
+                  COLABORADORES_POR_PLANO[detectedPlan] || 5,
+                  getPlanLimit(detectedPlan)
                 ]);
                 console.log(`[CAKTO] Usuário ${customerEmail} não existia e foi criado automaticamente.`);
 
@@ -5152,15 +5861,33 @@ export default async function handler(req, res) {
                 const evoKeyNovo = process.env.EVOLUTION_API_KEY;
                 const evoInstNovo = process.env.EVOLUTION_INSTANCE || 'firecheck';
                 const foneNovo = String(customerPhone || '').replace(/\D/g, '');
+                // A entrega é AGUARDADA (com teto): numa função serverless, o que
+                // fica pendente quando a resposta sai pode ser congelado, e a
+                // senha nunca chegava. E o WhatsApp do sistema vem desligado por
+                // padrão, então o e-mail da compra é a segunda via.
+                let senhaEntregue = false;
                 if (evoUrlNovo && evoKeyNovo && foneNovo) {
                   const foneCompleto = numeroWhatsapp(foneNovo).numero || foneNovo;
-                  enviarWhatsapp({
+                  const envio = await comTeto(enviarWhatsapp({
                     telefone: foneCompleto,
                     texto: `🔥 *Bem-vindo ao FireCheck!*\n\nSua conta já está ativa.\n\n📧 E-mail: *${customerEmail}*\n🔑 Senha: *${senhaInicial}*\n\nEntre em https://www.firecheckapp.com.br e altere sua senha no primeiro acesso.`,
                     contexto: 'CAKTO', instancia: evoInstNovo,
+                  }), 15000, 'CAKTO senha');
+                  senhaEntregue = !!envio && envio.ok !== false;
+                }
+                // E-mail SEMPRE (não só quando o WhatsApp falha): desde 21/11/2026 a
+                // compra vai direto para a Cakto, e este é o único jeito de o cliente
+                // receber o acesso. O WhatsApp do sistema pode estar fora do ar.
+                if (process.env.RESEND_API_KEY) {
+                  const porEmail = await enviarEmail({
+                    para: customerEmail,
+                    assunto: 'Bem-vindo ao FireCheck - seus dados de acesso',
+                    html: `<p>Olá, ${escHtml(String(customerName).split(' ')[0])}! Sua conta do FireCheck já está ativa.</p><p>E-mail: <strong>${escHtml(customerEmail)}</strong><br>Senha temporária: <strong>${senhaInicial}</strong></p><p>Entre em <a href="https://www.firecheckapp.com.br">firecheckapp.com.br</a> e troque a senha no primeiro acesso.</p>`,
                   });
-                } else {
-                  console.warn(`[CAKTO] Conta ${customerEmail} criada, mas sem canal para entregar a senha (telefone ou Evolution ausentes). O cliente precisará usar "Esqueci minha senha".`);
+                  senhaEntregue = senhaEntregue || porEmail.ok === true;
+                }
+                if (!senhaEntregue) {
+                  console.warn(`[CAKTO] Conta ${customerEmail} criada, mas a senha não foi entregue (sem WhatsApp do sistema e sem e-mail configurado). O cliente precisará usar "Esqueci minha senha".`);
                 }
               } else {
                 console.log(`[CAKTO] Usuário ${customerEmail} comprou o módulo de câmera, mas a conta principal não existe.`);
@@ -5175,7 +5902,7 @@ export default async function handler(req, res) {
                 console.log(`[CAKTO] Usuário ${customerEmail} teve o MÓDULO DE CÂMERAS renovado por 30 dias!`);
               } else {
                 let detectedPlan = 'pro';
-                const lowerProduct = productName.toLowerCase();
+                const lowerProduct = `${productName} ${nomeDaOferta}`.toLowerCase();
                 // Reconhece PRIMEIRO os produtos vendidos hoje na landing page.
                 // Sem isto, "Combo Tudo em 1" e "Só Ponto Eletrônico" nao casavam com
                 // nenhuma regra e caiam no padrao 'pro': quem comprava o Combo ficava
@@ -5184,9 +5911,11 @@ export default async function handler(req, res) {
                 const ehAnual = lowerProduct.includes('anual');
                 const ehCombo = lowerProduct.includes('combo') || lowerProduct.includes('tudo em 1') || lowerProduct.includes('completo');
                 const ehSoPonto = !ehCombo && (lowerProduct.includes('ponto eletr') || lowerProduct.includes('so ponto') || lowerProduct.includes('só ponto') || lowerProduct.includes('ponto ia'));
-                const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist'));
+                const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist') || lowerProduct.includes('firecheck assinatura'));
 
-                if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
+                // Plano de entrada (R$ 67): o produto da Cakto tem "10 pessoas" no nome.
+                if (/10 pessoas|at[eé] 10/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
+                else if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
                 else if (ehSoPonto) detectedPlan = ehAnual ? 'ponto_anual' : 'ponto_mensal';
                 else if (ehSoChecklist) detectedPlan = ehAnual ? 'checklists_anual' : 'checklists_mensal';
                 // ── Chaves legadas, para produtos antigos ainda ativos na Cakto ──
@@ -5213,6 +5942,7 @@ export default async function handler(req, res) {
                 // Teto de colaboradores: 50 no Combo, 30 nos planos individuais.
                 let newPontoLimit = 5;
                 if (detectedPlan.startsWith('combo')) newPontoLimit = 50;
+                else if (detectedPlan.startsWith('checklists10')) newPontoLimit = 10;
                 else if (detectedPlan === 'ponto_mensal' || detectedPlan === 'ponto_anual' || detectedPlan === 'checklists_mensal' || detectedPlan === 'checklists_anual') newPontoLimit = 30;
                 else if (detectedPlan === 'ponto_starter') newPontoLimit = 5;
                 else if (detectedPlan === 'ponto_pro' || detectedPlan === 'pro') newPontoLimit = 15;
@@ -5263,19 +5993,26 @@ export default async function handler(req, res) {
                       ? [customerEmail, detectedPlan, newChecklistLimit, newPontoLimit, isAnnual, subscriptionId]
                       : [customerEmail, detectedPlan, newChecklistLimit, newPontoLimit, isAnnual];
                   } else if (isPontoPlan) {
+                    // O plano também é regravado, mas só quando a conta ainda não
+                    // tem um plano pago vigente (teste, pendente, bloqueada ou um
+                    // plano que não é de venda): quem já assina Checklists e soma o
+                    // Ponto continua com o plano que tinha. Sem isto, quem se
+                    // cadastrou com outro plano no corpo do signup (ex.: enterprise)
+                    // e pagou o mais barato ficava com o plano que escolheu.
                     updateQuery = `
                       UPDATE users
                       SET status = 'active',
                           ponto_limit = $2,
                           ponto_active = TRUE,
-                          expiration_date = NOW() + CASE WHEN $3 = true THEN INTERVAL '365 days' ELSE INTERVAL '30 days' END
+                          expiration_date = NOW() + CASE WHEN $3 = true THEN INTERVAL '365 days' ELSE INTERVAL '30 days' END,
+                          plan = CASE WHEN status IS DISTINCT FROM 'active' OR plan IS NULL OR plan NOT IN ('checklists_mensal', 'checklists_anual', 'combo_mensal', 'combo_anual', 'ponto_mensal', 'ponto_anual', 'enterprise', 'starter', 'starter_mensal', 'start', 'pro', 'pro_mensal', 'mensal', 'business', 'business_mensal', 'anual', 'ponto_starter', 'ponto_pro', 'ponto_business') THEN $4 ELSE plan END
                           ${checklistsResetQuery}
-                          ${subscriptionId ? `, ${subscriptionIdColumn} = $4` : ''}
+                          ${subscriptionId ? `, ${subscriptionIdColumn} = $5` : ''}
                       WHERE LOWER(email) = LOWER($1)
                     `;
                     updateParams = subscriptionId
-                      ? [customerEmail, newPontoLimit, isAnnual, subscriptionId]
-                      : [customerEmail, newPontoLimit, isAnnual];
+                      ? [customerEmail, newPontoLimit, isAnnual, detectedPlan, subscriptionId]
+                      : [customerEmail, newPontoLimit, isAnnual, detectedPlan];
                   } else {
                     updateQuery = `
                       UPDATE users
@@ -5611,6 +6348,8 @@ export default async function handler(req, res) {
     if (url.includes('/api/signup')) {
       if (method === 'POST') {
         const { name, email, password, store, phone, plan } = req.body;
+        // Afiliado da Cakto que trouxe o cliente: vai no link de pagamento quando ele assinar.
+        const caktoAfiliado = /^[A-Za-z0-9_-]{4,40}$/.test(String(req.body.afiliado || '')) ? String(req.body.afiliado) : null;
 
         // Verificar email duplicado
         const { rows: existing } = await pool.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [email]);
@@ -5628,7 +6367,20 @@ export default async function handler(req, res) {
         // ganhava 7 dias de graça e, se abandonasse o checkout, ficava com acesso
         // sem nunca ter pago.
         const planoEscolhido = String(plan || 'trial').toLowerCase();
+        // O plano do corpo é só a INTENÇÃO de compra (o checkout leva ao pagamento
+        // certo); quem define o plano da conta é o pagamento. Só entra um plano que
+        // o checkout vende: com 'enterprise' (ilimitado) ou um texto qualquer no
+        // corpo, a conta nascia com esse plano e, pagando o mais barato, ficava com
+        // ele. 'enterprise' e 'master' são negociados e concedidos só pelo suporte.
+        if (planoEscolhido !== 'trial' && (!Object.prototype.hasOwnProperty.call(PLAN_LIMITS, planoEscolhido) || ['enterprise', 'master'].includes(planoEscolhido))) {
+          return res.status(400).json({ status: 'error', error: 'Plano inválido. Escolha um plano na página de preços.' });
+        }
         const querTesteGratis = planoEscolhido === 'trial' || planoEscolhido === '';
+        // Sem teste grátis desde 21/11/2026 (Douglas): o cadastro só nasce com plano pago
+        // e fica "pendente" até a Cakto confirmar o pagamento.
+        if (querTesteGratis) {
+          return res.status(400).json({ status: 'error', error: 'O FireCheck não tem teste grátis. Escolha um plano na página de preços.' });
+        }
         const initialStatus = querTesteGratis ? 'trial' : 'pending';
 
         // Hash da senha com bcrypt
@@ -5638,8 +6390,8 @@ export default async function handler(req, res) {
         // chave, o desempate fica só na chave e ele nunca vê a diferença.
         const chaveDaLoja = await gerarChaveDeLoja(store);
         const { rows } = await pool.query(
-          'INSERT INTO users (name, email, password, role, store, store_name, status, phone, plan) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, name, email, role, store, store_name, status, phone, created_at',
-          [name, email, hashedPassword, 'admin', chaveDaLoja, store, initialStatus, phone, plan || 'trial']
+          'INSERT INTO users (name, email, password, role, store, store_name, status, phone, plan, cakto_afiliado) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, name, email, role, store, store_name, status, phone, created_at, cakto_afiliado',
+          [name, email, hashedPassword, 'admin', chaveDaLoja, store, initialStatus, phone, planoEscolhido || 'trial', caktoAfiliado]
         );
 
         // ── WhatsApp de Boas-Vindas do Suporte no Trial (fire and forget) ──
@@ -5710,6 +6462,54 @@ export default async function handler(req, res) {
 
 
 
+    // ── Trocar a própria senha (conta logada) ────────────────────────────────
+    //
+    // POST /api/change-password  { currentPassword, newPassword }  (+ Bearer)
+    //   200 { success: true, token }   o token NOVO precisa substituir o guardado:
+    //                                  trocar a senha derruba os tokens antigos
+    //   400 { error }                  nova senha curta (< 8) ou igual à atual
+    //   401 { error }                  sem token / senha atual errada
+    //   429 { error, retryAfter }      muitas tentativas
+    // Antes não existia troca: só o "esqueci minha senha" gravava senha, e a senha
+    // temporária que ele manda não tinha como ser trocada por uma escolhida.
+    if (url.includes('/api/change-password')) {
+      if (method === 'POST') {
+        const quem = await autenticarComLojaAtual(req);
+        if (!quem) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
+        const atual = String(req.body?.currentPassword ?? req.body?.senhaAtual ?? '');
+        const nova = String(req.body?.newPassword ?? req.body?.novaSenha ?? '');
+        if (!atual) return res.status(400).json({ error: 'Informe a senha atual.' });
+        if (nova.length < 8) return res.status(400).json({ error: 'A nova senha precisa ter pelo menos 8 caracteres.' });
+        if (nova.length > 128) return res.status(400).json({ error: 'A nova senha é longa demais (máximo 128 caracteres).' });
+        if (nova === atual) return res.status(400).json({ error: 'A nova senha precisa ser diferente da atual.' });
+
+        // Mesmo freio do login: quem tem um token roubado não pode descobrir a
+        // senha atual por tentativa e erro por aqui.
+        const chaveTroca = rateLimitKey(origemDaRequisicao(req), `troca-senha:${quem.id}`);
+        if (!checkRateLimit(chaveTroca)) {
+          const faltam = segundosDeEspera(chaveTroca);
+          return res.status(429).json({ error: `Muitas tentativas. Aguarde ${Math.max(1, Math.ceil(faltam / 60))} minuto(s) e tente novamente.`, retryAfter: faltam });
+        }
+        const { rows: [conta] } = await pool.query('SELECT id, email, role, store, password FROM users WHERE id = $1', [quem.id]);
+        if (!conta) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
+        const confere = conta.password && conta.password.startsWith('$2')
+          ? await bcrypt.compare(atual, conta.password)
+          : atual === conta.password;
+        if (!confere) {
+          registerLoginFailure(chaveTroca);
+          return res.status(401).json({ error: 'A senha atual está incorreta.' });
+        }
+        clearLoginFailures(chaveTroca);
+        limparFreioDaConta(chaveTroca);
+        const novoHash = await bcrypt.hash(nova, 12);
+        // O carimbo vem do relógio do servidor que emite o token novo: um relógio
+        // de banco adiantado derrubaria a sessão de quem acabou de trocar.
+        await pool.query('UPDATE users SET password = $1, password_changed_at = $2 WHERE id = $3', [novoHash, new Date(), conta.id]);
+        const token = jwt.sign({ id: conta.id, email: conta.email, role: conta.role, store: conta.store }, JWT_SECRET, { expiresIn: JWT_EXPIRY });
+        return res.status(200).json({ success: true, token });
+      }
+    }
+
     // ── Esqueci Minha Senha ──────────────────────────────────────────
     if (url.includes('/api/forgot-password')) {
       if (method === 'POST') {
@@ -5719,7 +6519,7 @@ export default async function handler(req, res) {
         // permitiria descobrir quem tem conta no sistema.
         const RESPOSTA_GENERICA = {
           status: 'success',
-          message: 'Se o e-mail estiver cadastrado e houver um WhatsApp no cadastro, enviaremos uma senha temporária para lá. Se não receber em alguns minutos, fale com o administrador da sua loja.',
+          message: 'Se o e-mail estiver cadastrado, enviaremos uma senha temporária para o WhatsApp ou para o e-mail do cadastro. Se não receber em alguns minutos, fale com o administrador da sua loja.',
         };
 
         if (!email) return res.status(400).json({ status: 'error', error: 'Informe o e-mail.' });
@@ -5740,17 +6540,29 @@ export default async function handler(req, res) {
         }
         registerLoginFailure(chaveRecup);
 
-        const { rows } = await pool.query('SELECT id, name, phone FROM users WHERE LOWER(email) = LOWER($1)', [email]);
+        const { rows } = await pool.query('SELECT id, name, email, phone, phone_changed_at FROM users WHERE LOWER(email) = LOWER($1)', [email]);
         if (rows.length === 0) return res.status(200).json(RESPOSTA_GENERICA);
 
         const evoUrl = process.env.EVOLUTION_API_URL;
         const evoKey = process.env.EVOLUTION_API_KEY;
         const telefone = (rows[0].phone || '').replace(/\D/g, '');
 
+        // Telefone trocado há pouco NÃO recebe senha: foi assim que alguém com
+        // acesso à ficha (um gestor, um token roubado) trocava o telefone do dono
+        // pelo próprio e pedia a recuperação. Nas primeiras 48 h só o e-mail vale.
+        const trocouOTelefoneHaPouco = !!rows[0].phone_changed_at
+          && Date.now() - new Date(rows[0].phone_changed_at).getTime() < 48 * 3600 * 1000;
+        if (trocouOTelefoneHaPouco) console.warn(`[Recuperacao de senha] telefone de ${rows[0].email} trocado há menos de 48 h: WhatsApp não será usado.`);
+        const podePorWhatsapp = !!(evoUrl && evoKey && telefone) && !trocouOTelefoneHaPouco;
+        // Segundo canal: o e-mail do cadastro (Resend). Sem RESEND_API_KEY o
+        // comportamento é o de antes, só pelo WhatsApp.
+        const podePorEmail = !!process.env.RESEND_API_KEY;
+        if (!podePorEmail) console.warn('[Recuperacao de senha] RESEND_API_KEY ausente: sem e-mail como segunda via de entrega da senha temporária.');
+
         // Só redefine a senha se existir canal para entregá-la ao dono da conta.
         // Redefinir sem conseguir entregar apenas tranca o usuário para fora — e
         // devolver a senha na resposta HTTP entregaria a conta a quem pediu.
-        if (!evoUrl || !evoKey || !telefone) {
+        if (!podePorWhatsapp && !podePorEmail) {
           return res.status(200).json(RESPOSTA_GENERICA);
         }
 
@@ -5761,16 +6573,31 @@ export default async function handler(req, res) {
         // sessão podre (enviarWhatsapp devolve {ok:false}, nunca lança) matava
         // a senha atual sem entregar a nova: o cliente via "enviamos!" na
         // tela, ficava trancado para fora e cada nova tentativa piorava.
-        const fullPhone = numeroWhatsapp(telefone).numero || telefone;
-        const entrega = await enviarWhatsapp({
-          telefone: fullPhone,
-          texto: `🔒 *FireCheck - Recuperação de Senha*\n\nSua nova senha temporária é: *${tempPass}*\n\nUse ela para fazer login e altere sua senha depois.`,
-          contexto: 'Recuperacao de senha',
-        });
-        if (!entrega || entrega.ok === false) {
+        let entregue = false;
+        if (podePorWhatsapp) {
+          const fullPhone = numeroWhatsapp(telefone).numero || telefone;
+          const entrega = await enviarWhatsapp({
+            telefone: fullPhone,
+            texto: `🔒 *FireCheck - Recuperação de Senha*\n\nSua nova senha temporária é: *${tempPass}*\n\nUse ela para fazer login e altere sua senha depois.`,
+            contexto: 'Recuperacao de senha',
+          });
+          entregue = !!entrega && entrega.ok !== false;
+        }
+        // O WhatsApp do sistema vem desligado por padrão (WHATSAPP_DO_SISTEMA_ENVIA)
+        // e, sem ele, ninguém conseguia recuperar a senha: o e-mail cobre.
+        if (!entregue && podePorEmail) {
+          const nomeDele = String(rows[0].name || '').split(' ')[0] || 'tudo bem';
+          const porEmail = await enviarEmail({
+            para: rows[0].email,
+            assunto: 'FireCheck - sua senha temporária',
+            html: `<p>Olá, ${escHtml(nomeDele)}!</p><p>Sua senha temporária do FireCheck é: <strong>${tempPass}</strong></p><p>Use-a para entrar e troque a senha em seguida. Se não foi você quem pediu, ignore este e-mail: sua senha só muda quando esta mensagem chega.</p>`,
+          });
+          entregue = porEmail.ok === true;
+        }
+        if (!entregue) {
           // A senha atual continua valendo — erro honesto em vez de sucesso falso.
           return res.status(503).json({
-            error: 'Não conseguimos enviar a senha pelo WhatsApp agora. Sua senha atual continua valendo — tente de novo em alguns minutos ou fale com o suporte.',
+            error: 'Não conseguimos enviar a senha agora. Sua senha atual continua valendo — tente de novo em alguns minutos ou fale com o suporte.',
           });
         }
 
@@ -5834,6 +6661,11 @@ export default async function handler(req, res) {
         if (current.length === 0) return res.status(404).json({ error: 'Usuário não encontrado' });
         const user = current[0];
 
+        // Fuso inválido é recusado ANTES de gravar qualquer coisa (ver fusoDaLoja).
+        if (timezone !== undefined && timezone !== null && timezone !== '' && fusoDaLoja(timezone) !== timezone) {
+          return res.status(400).json({ error: 'Fuso horário inválido. Use um nome como America/Sao_Paulo.' });
+        }
+
         // Admin/Gestor só pode editar usuários da própria loja (ou a si mesmo)
         if (authUser.role !== 'master' && String(user.id) !== String(authUser.id) && user.store?.toLowerCase() !== authUser.store?.toLowerCase()) {
           return res.status(403).json({ error: 'Sem permissão para editar usuários de outra loja.' });
@@ -5867,6 +6699,15 @@ export default async function handler(req, res) {
         if (mexeuNaJornada && !(await podeGerirPonto(authUser))) {
           return res.status(403).json({ error: 'Escala e jornada só podem ser alteradas por quem gerencia o ponto.' });
         }
+        // A escala tem que ser da loja do funcionário: com um schedule_id de outra
+        // empresa, a jornada, a tolerância e o banco de horas dele passavam a vir
+        // de uma escala alheia (carregarEscalaDoFuncionario não filtra loja).
+        if (schedule_id !== undefined && schedule_id !== null && schedule_id !== '' && authUser.role !== 'master') {
+          const { rows: escalaAlvo } = await pool.query('SELECT store FROM work_schedules WHERE id = $1', [schedule_id]);
+          if (escalaAlvo.length === 0 || !mesmaLoja(escalaAlvo[0].store, user.store)) {
+            return res.status(403).json({ error: 'Essa escala não pertence à loja do funcionário.' });
+          }
+        }
 
         // Gestor não pode alterar campos sensíveis de um admin
         if (authUser.role === 'gestor' && user.role === 'admin') {
@@ -5876,6 +6717,16 @@ export default async function handler(req, res) {
           }
           if (status !== undefined && status !== user.status) {
             return res.status(403).json({ error: 'Gestores não podem alterar o status do proprietário.' });
+          }
+          // Os campos de contato e de aviso do dono também ficam com ele. O
+          // telefone é para onde vai a senha temporária do "esqueci minha senha":
+          // um gestor que o trocasse pelo próprio celular e pedisse a recuperação
+          // entrava como dono da loja.
+          const camposDoDono = { phone, whatsapp_phone, contador_email, timezone, fechamento_dia };
+          for (const [campo, valor] of Object.entries(camposDoDono)) {
+            if (valor !== undefined && String(valor ?? '') !== String(user[campo] ?? '')) {
+              return res.status(403).json({ error: `Gestores não podem alterar o campo ${campo} do proprietário.` });
+            }
           }
         }
 
@@ -6024,6 +6875,11 @@ export default async function handler(req, res) {
         // próprio cliente prorrogava a validade e subia os limites editando
         // o cadastro pelo painel.
         if (authUser.role !== 'master') {
+          // Recusa ANTES de gravar qualquer campo: a checagem mais abaixo ficava
+          // depois do UPDATE e devolvia 403 com o resto do corpo já salvo.
+          if (req.body.trialDays !== undefined || req.body.trialEndsAt !== undefined) {
+            return res.status(403).json({ error: 'O período de teste só pode ser alterado pelo suporte FireCheck.' });
+          }
           const contratuais = { plan, status, checklist_limit, ponto_limit };
           for (const [campo, valor] of Object.entries(contratuais)) {
             if (valor !== undefined && String(valor) !== String(user[campo] ?? '')) {
@@ -6058,6 +6914,11 @@ export default async function handler(req, res) {
         }
 
 
+        // Trocou o turno: os dias antes da data de início continuam com o antigo.
+        if (schedule_id !== undefined && String(finalScheduleId || '') !== String(user.schedule_id || '')) {
+          await guardarEscalaAnterior(pool, user.id, user.store, diaDeInicioDaEscala(req.body.vale_a_partir_de));
+        }
+
         if (finalStatus === 'active' && user.status !== 'active') {
           const resetChecklists = user.status === 'trial' ? ', checklists_used = 0, upgrade_alert_sent = FALSE' : '';
           await pool.query(`
@@ -6080,6 +6941,9 @@ export default async function handler(req, res) {
         // nenhuma das consultas de UPDATE acima: o valor era descartado em
         // silêncio e o app confirmava que havia salvo. A escala 12x36 ficava sem
         // referência para calcular os dias de folga.
+        if (String(finalPhone ?? '') !== String(user.phone ?? '') || String(finalWhatsappPhone ?? '') !== String(user.whatsapp_phone ?? '')) {
+          await pool.query('UPDATE users SET phone_changed_at = NOW() WHERE id = $1', [id]);
+        }
         if (req.body.ponto_last_worked_day !== undefined) {
           await pool.query('UPDATE users SET ponto_last_worked_day = $1 WHERE id = $2', [
             req.body.ponto_last_worked_day || null,
@@ -6093,8 +6957,11 @@ export default async function handler(req, res) {
         // (trialDays) ou uma data final explícita (trialEndsAt); null limpa o
         // campo e devolve a conta à regra padrão de 7 dias desde a criação.
         if (req.body.trialDays !== undefined || req.body.trialEndsAt !== undefined) {
-          if (!['admin', 'master'].includes(authUser.role)) {
-            return res.status(403).json({ error: 'Somente o administrador pode alterar o período de teste.' });
+          // Só o suporte (master) estende teste. Com 'admin' na lista, o próprio
+          // dono em teste mandava trialDays/trialEndsAt para a sua conta e nunca
+          // pagava: o bloqueio dos campos contratuais acima não cobre trial_ends_at.
+          if (authUser.role !== 'master') {
+            return res.status(403).json({ error: 'O período de teste só pode ser alterado pelo suporte FireCheck.' });
           }
           if (req.body.trialDays !== undefined) {
             const dias = parseInt(req.body.trialDays, 10);
@@ -6195,6 +7062,7 @@ export default async function handler(req, res) {
 
       if (method === 'PUT' && scheduleId) {
         const { name, type, hora_entrada, hora_saida, intervalo_inicio, intervalo_fim, tolerancia, cycle_work_days, cycle_off_days, saturday_active, sunday_active, color, weekdays } = req.body;
+        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala(req.body.vale_a_partir_de));
         const { rows } = await pool.query(
           `UPDATE work_schedules SET name = $1, type = $2, hora_entrada = $3, hora_saida = $4, intervalo_inicio = $5, intervalo_fim = $6, tolerancia = $7, cycle_work_days = $8, cycle_off_days = $9, saturday_active = $10, sunday_active = $11, color = $12
            WHERE id = $13 AND LOWER(store) = LOWER($14) RETURNING *`,
@@ -6224,6 +7092,7 @@ export default async function handler(req, res) {
         // outra loja zerava o schedule_id dos funcionários DELA (o UPDATE não
         // filtrava loja) e o DELETE depois não apagava nada — estrago alheio
         // com resposta de sucesso.
+        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala());
         const r = await pool.query('DELETE FROM work_schedules WHERE id = $1 AND LOWER(store) = LOWER($2) RETURNING id', [scheduleId, store]);
         if (r.rowCount === 0) return res.status(404).json({ error: 'Escala não encontrada nesta loja.' });
         await pool.query('UPDATE users SET schedule_id = NULL WHERE schedule_id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2))', [scheduleId, store]);
@@ -6454,9 +7323,23 @@ export default async function handler(req, res) {
           return res.status(400).json({ message: 'Este checklist não tem nenhuma tarefa para você. Peça ao gestor para revisar as atribuições.' });
         }
 
+        // checklistId e vehicleId vêm do corpo: um id de OUTRA loja marcava o veículo
+        // alheio como inspecionado (a lista calcula "feito hoje" pelo vehicle_id) e
+        // fazia o WhatsApp mostrar o título do checklist de outro cliente. Id que
+        // não existe mais (apagado depois de entrar na fila offline) segue aceito.
+        if (autorFinalize.role !== 'master') {
+          for (const [tabela, id] of [['checklists', checklistId], ['vehicles', vehicleId]]) {
+            if (!Number.isInteger(parseInt(id))) continue;
+            const { rows: dono } = await pool.query(`SELECT store FROM ${tabela} WHERE id = $1`, [parseInt(id)]);
+            if (dono.length > 0 && !mesmaLoja(dono[0].store, store)) {
+              return res.status(403).json({ message: 'Este checklist ou veículo não pertence à sua loja.', error: 'Este checklist ou veículo não pertence à sua loja.' });
+            }
+          }
+        }
+
         // ── VERIFICAÇÃO DE COTA ──────────────────────────────────
         const { rows: storeAdmins } = await pool.query(
-          "SELECT id, checklist_limit, checklists_used, quota_reset_date, status, plan, role FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1",
+          "SELECT id, checklist_limit, checklists_used, quota_reset_date, status, plan, role, fcm_token FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master') LIMIT 1",
           [store]
         );
         if (storeAdmins.length > 0) {
@@ -6577,12 +7460,9 @@ export default async function handler(req, res) {
           console.error('[Envio consciente] Falha ao registrar:', cienciaErr.message);
         }
 
-        // --- ROTINA DE LIMPEZA AUTOMÁTICA (90 DIAS) ---
-        try {
-          const ninetyDaysAgo = new Date();
-          ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-          await pool.query('DELETE FROM checklist_submissions WHERE created_at < $1', [ninetyDaysAgo]);
-        } catch (cleanErr) { console.error('Erro na limpeza automática:', cleanErr); }
+        // (A limpeza automática de 90 dias NÃO roda mais aqui: era um DELETE global,
+        // de todas as lojas, a cada checklist enviado, no caminho da resposta ao
+        // funcionário. Agora é feita uma vez por dia pelo cron do resumo do ponto.)
 
         // ── INCREMENTAR COTA ──────────────────────────────────
         if (storeAdmins && storeAdmins.length > 0) {
@@ -6658,6 +7538,10 @@ export default async function handler(req, res) {
         // ─────────────────────────────────────────────────────────
 
         // ── NOTIFICAÇÃO VIA WHATSAPP (DONO E FUNCIONÁRIO) ───────
+        // Os envios saem juntos e a resposta espera no máximo 12 s por todos: um
+        // gateway lento (ou a fila de destinatários, um a um) segurava a tela do
+        // funcionário depois de o checklist já estar gravado, e o app reenviava.
+        const enviosDoFinalize = [];
         try {
           const evoUrl = process.env.EVOLUTION_API_URL;
           const evoKey = process.env.EVOLUTION_API_KEY;
@@ -6732,12 +7616,12 @@ export default async function handler(req, res) {
                      `Status: *✅ Tudo em Conformidade*\n` +
                      `Nenhuma irregularidade ou falta de estoque encontrada. Operação segura! 🚀`;
 
-                   await enviarWhatsapp({
+                   enviosDoFinalize.push(enviarWhatsapp({
                      telefone: fullPhone,
                      texto: successMsg,
                      contexto: 'WhatsApp Admin Aprovado',
                      loja: store,
-                   });
+                   }));
                  }
 
                  // Notificação de checklist REPROVADO ou com Alerta de Estoque
@@ -6757,12 +7641,12 @@ export default async function handler(req, res) {
                      stockDetailsMsg + `\n\n` +
                      `Acesse o painel em firecheckapp.com.br/login para ver o relatório completo. 🔥`;
 
-                   await enviarWhatsapp({
+                   enviosDoFinalize.push(enviarWhatsapp({
                      telefone: fullPhone,
                      texto: textMsg,
                      contexto: 'WhatsApp Admin',
                      loja: store,
-                   });
+                   }));
                  }
                }
              }
@@ -6788,18 +7672,19 @@ export default async function handler(req, res) {
                   `🕐 Início: *${horaInicio}* → Fim: *${horaFim}*\n\n` +
                   `Obrigado por manter nossa operação segura! 🚀`;
 
-                await enviarWhatsapp({
+                enviosDoFinalize.push(enviarWhatsapp({
                   telefone: fullPhone,
                   texto: textMsg,
                   contexto: 'WhatsApp Funcionario',
                   loja: store,
-                });
+                }));
               }
             }
           }
         } catch (waErr) {
           console.error('Erro geral ao processar notificações do WhatsApp:', waErr);
         }
+        if (enviosDoFinalize.length > 0) await comTeto(Promise.allSettled(enviosDoFinalize), 12000, 'WhatsApp do finalize');
         // ─────────────────────────────────────────────────────────
 
         return res.status(200).json({ success: true, id: rows[0].id });
@@ -6824,11 +7709,15 @@ export default async function handler(req, res) {
         );
 
         let alertasEnviados = 0;
+        const enviosAusencia = [];
 
         // 'lojaPonto', nunca 'admin': o nome antigo sombreava o módulo
         // firebase-admin e o push de ausência lá embaixo chamava
         // admin.messaging() numa linha de banco — nenhum push saía.
         for (const lojaPonto of adminsWithPonto) {
+          // Uma loja com dado ruim (fuso, escala, telefone) não pode derrubar o
+          // aviso das lojas seguintes: o erro fica no log e o laço segue.
+          try {
           const storeName = lojaPonto.store;
           if (!storeName) continue;
 
@@ -6839,7 +7728,7 @@ export default async function handler(req, res) {
           // nem WhatsApp. Ver contaEmDia.
           if (!contaEmDia(lojaPonto)) continue;
 
-          const tz = lojaPonto.timezone || 'America/Sao_Paulo';
+          const tz = fusoDaLoja(lojaPonto.timezone);
           const agora = new Date();
           const horaAtual = agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: tz });
           const [hAtual, mAtual] = horaAtual.split(':').map(Number);
@@ -6909,6 +7798,10 @@ export default async function handler(req, res) {
 
           if (ausentes.length === 0) continue;
 
+          // O mesmo conjunto de ausentes no mesmo dia avisa UMA vez; quem faltar
+          // depois (a segunda rodada do dia) gera outro aviso.
+          if (!(await reservarAviso(storeName, today, 'ponto_ausencia:' + ausentes.map(a => a.id).sort((x, y) => x - y).join(',')))) continue;
+
           // Buscar gestores/admins da loja para notificar
           const { rows: soRecipients } = await pool.query(
             "SELECT fcm_token, name, role, whatsapp_active, whatsapp_phone, phone FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master' OR role = 'gestor')",
@@ -6947,20 +7840,103 @@ export default async function handler(req, res) {
             if (isWhatsappActive && targetPhone) {
               const cleanPhone = targetPhone.replace(/\D/g, '');
               const fullPhone = numeroWhatsapp(cleanPhone).numero || cleanPhone;
-              enviarWhatsapp({
+              // Guardar a promessa: sem esperar, a Vercel congela a instância
+              // quando a resposta sai e a mensagem não chega (mesma falha que o
+              // aviso de checklist atrasado já teve).
+              enviosAusencia.push(enviarWhatsapp({
                 telefone: fullPhone,
                 texto: textMsg,
                 contexto: 'WhatsApp Ausencia',
                 loja: storeName,
-              });
+              }));
             }
             alertasEnviados++;
           }
+          } catch (erroDaLoja) {
+            console.error(`[Ausência] falha na loja "${lojaPonto.store}", seguindo para a próxima:`, erroDaLoja.message);
+          }
         }
 
+        if (enviosAusencia.length) await comTeto(Promise.allSettled(enviosAusencia), 25000, 'WhatsApp Ausencia');
         return res.status(200).json({ success: true, alertasEnviados });
       } catch (cronErr) {
         console.error('Erro no cron de ausência de ponto:', cronErr);
+        return res.status(500).json({ error: cronErr.message });
+      }
+    }
+
+    // ── Cron do resumo diário do ponto no WhatsApp ──
+    // Roda de manhã (vercel.json) com o dia anterior. Ver textoDoResumoDoPonto.
+    if (url.includes('/api/cron/ponto-diario')) {
+      if (!autorizarChamadaInterna(req, res)) return;
+      try {
+        await garantirResumosDoPonto();
+        // Limpeza de 90 dias das submissões de checklist, UMA vez por dia. Ficava no
+        // /api/finalize (um DELETE global a cada checklist enviado); aqui roda no
+        // cron diário e só na primeira chamada do dia.
+        try {
+          const hojeDaLimpeza = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+          if (await reservarAviso('_sistema', hojeDaLimpeza, 'limpeza_submissoes_90_dias')) {
+            const noventaDiasAtras = new Date();
+            noventaDiasAtras.setDate(noventaDiasAtras.getDate() - 90);
+            const { rowCount } = await pool.query('DELETE FROM checklist_submissions WHERE created_at < $1', [noventaDiasAtras]);
+            if (rowCount) console.log(`[Limpeza] ${rowCount} submissões com mais de 90 dias removidas.`);
+          }
+        } catch (erroDaLimpeza) { console.error('[Limpeza] falhou:', erroDaLimpeza.message); }
+        const { rows: lojas } = await pool.query(
+          `SELECT DISTINCT ON (LOWER(TRIM(store))) store, timezone, status, created_at, expiration_date, trial_ends_at
+             FROM users
+            WHERE role IN ('admin', 'master') AND store IS NOT NULL AND (ponto_active = TRUE OR status = 'trial')
+            ORDER BY LOWER(TRIM(store)), (role = 'admin') DESC, id`
+        );
+        const envios = [];
+        let resumos = 0;
+        for (const loja of lojas) {
+          // Falha numa loja não derruba o resumo das outras.
+          try {
+          if (!contaEmDia(loja)) continue;
+          const tz = fusoDaLoja(loja.timezone);
+          const ontem = somarDias(new Date().toLocaleDateString('en-CA', { timeZone: tz }), -1);
+
+          // Quem recebe: dono e gestores com a chave ligada, mais os números extras.
+          const { rows: pessoas } = await pool.query(
+            "SELECT role, phone, whatsapp_active, whatsapp_phone, wa_ponto_diario FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role IN ('admin', 'master', 'gestor')",
+            [loja.store]
+          );
+          const destinos = (await comNumerosExtras(loja.store, pessoas))
+            .filter(p => p.wa_ponto_diario !== false && p.whatsapp_active !== false && (p.whatsapp_phone || p.phone));
+          if (!destinos.length) continue;
+
+          const { funcionarios } = await calcularBancoDeHoras(pool, loja.store, { inicio: ontem, fim: ontem, tz });
+          const texto = textoDoResumoDoPonto(loja.store, ontem, funcionarios);
+          if (!texto) continue;
+
+          // Uma vez por loja e dia, mesmo que a Vercel chame o cron duas vezes.
+          const { rowCount } = await pool.query(
+            'INSERT INTO ponto_resumos_enviados (store_chave, dia) VALUES (LOWER(TRIM($1)), $2) ON CONFLICT DO NOTHING',
+            [loja.store, ontem]
+          );
+          if (!rowCount) continue;
+          resumos++;
+
+          for (const p of destinos) {
+            const limpo = String(p.whatsapp_phone || p.phone).replace(/\D/g, '');
+            envios.push(enviarWhatsapp({
+              telefone: numeroWhatsapp(limpo).numero || limpo,
+              texto,
+              contexto: 'WhatsApp Ponto Diário',
+              loja: loja.store,
+            }));
+          }
+          } catch (erroDaLoja) {
+            console.error(`[Resumo do ponto] falha na loja "${loja.store}", seguindo para a próxima:`, erroDaLoja.message);
+          }
+        }
+        // Esperar os envios: na Vercel a instância congela quando a resposta sai.
+        if (envios.length) await comTeto(Promise.allSettled(envios), 25000, 'WhatsApp Ponto Diário');
+        return res.status(200).json({ success: true, lojas: lojas.length, resumos, mensagens: envios.length });
+      } catch (cronErr) {
+        console.error('Erro no cron do resumo diário do ponto:', cronErr);
         return res.status(500).json({ error: cronErr.message });
       }
     }
@@ -6985,13 +7961,18 @@ export default async function handler(req, res) {
         );
         const resultados = [];
         for (const loja of lojas) {
+          // Falha numa loja não derruba o fechamento das outras.
+          try {
           // Teste vencido, plano expirado, pendente ou bloqueada: nada sai em nome da loja.
           if (!contaEmDia(loja)) continue;
-          const hoje = new Date().toLocaleDateString('en-CA', { timeZone: loja.timezone || 'America/Sao_Paulo' });
+          const hoje = new Date().toLocaleDateString('en-CA', { timeZone: fusoDaLoja(loja.timezone) });
           const periodo = ultimoPeriodoFechado(loja.fechamento_dia, hoje);
           if (somarDias(periodo.fim, DIAS_PARA_O_FECHAMENTO_SAIR) < hoje) continue;
           const r = await enviarFechamentoDoPonto({ store: loja.store, ...periodo, enviadoPor: 'automático', automatico: true });
           if (r.status !== 'ja_enviado') resultados.push({ store: loja.store, ...periodo, status: r.status, motivo: r.motivo || null });
+          } catch (erroDaLoja) {
+            console.error(`[Fechamento do ponto] falha na loja "${loja.store}", seguindo para a próxima:`, erroDaLoja.message);
+          }
         }
         return res.status(200).json({ success: true, lojas: lojas.length, resultados });
       } catch (cronErr) {
@@ -7065,39 +8046,40 @@ export default async function handler(req, res) {
         const [hAtual, mAtual] = horaMinutosAtual.split(':').map(Number);
         const minutosAtual = hAtual * 60 + mAtual;
 
-        // 2. Buscar todos os checklists que possuem horário programado (scheduled_date)
+        // 2. Checklists com HORA LIMITE.
+        //
+        // A hora vive em cada tarefa (campo "Hora Limite" do editor, que a IA
+        // também preenche quando o lojista fala um horário). Até 30/10/2026 o
+        // cron lia `scheduled_date` como "HH:MM", mas o editor grava ali a DATA
+        // de execução (YYYY-MM-DD): o split(':') dava NaN e nenhum checklist
+        // criado pela tela jamais avisou atraso. O "HH:MM" antigo em
+        // scheduled_date continua valendo, se algum checklist tiver.
         const { rows: checklists } = await pool.query(
-          "SELECT id, title, store, recurrence, scheduled_date, weekdays FROM checklists WHERE scheduled_date IS NOT NULL AND scheduled_date != ''"
+          `SELECT id, title, store, recurrence, scheduled_date, weekdays, tasks FROM checklists
+            WHERE tasks ~ '"timeLimit": ?"[0-9]' OR scheduled_date ~ '^[0-9]{1,2}:[0-9]{2}'`
         );
 
         let alertasEnviados = 0;
         const enviosPendentes = [];
 
         for (const cl of checklists) {
-          // Validar recorrência/dias da semana
-          let deveRodarHoje = false;
-          if (!cl.weekdays || cl.weekdays.length === 0 || cl.recurrence === 'diaria') {
-            deveRodarHoje = true;
-          } else {
-            try {
-              const wd = typeof cl.weekdays === 'string' ? JSON.parse(cl.weekdays) : cl.weekdays;
-              if (Array.isArray(wd) && wd.includes(diaSemanaAtual)) {
-                deveRodarHoje = true;
-              }
-            } catch (e) { deveRodarHoje = true; }
-          }
+          // Um checklist com dado ruim não derruba o aviso dos demais.
+          try {
+          if (!checklistCaiHoje(cl, dataHoje, diaSemanaAtual)) continue;
 
-          if (!deveRodarHoje) continue;
+          const prazo = horaLimiteDoChecklist(cl);
+          if (!prazo) continue;
+          const minutosProg = prazo.minutos;
 
-          // Validar horário programado (ex: "18:00")
-          const [hProg, mProg] = cl.scheduled_date.split(':').map(Number);
-          if (isNaN(hProg) || isNaN(mProg)) continue;
-          const minutosProg = hProg * 60 + mProg;
-
-          // Janela ESTREITA: o cron passa a cada 30 minutos, então uma janela
-          // de 60 mandava o MESMO alerta 2-3 vezes — e alerta repetido é
-          // alerta que o gestor silencia. Com < 30, cada atraso avisa uma vez.
-          if (minutosAtual >= minutosProg && minutosAtual - minutosProg < 30) {
+          // O cron passa a cada 30 minutos (:00 e :30). Cada hora limite cai em
+          // UMA rodada só, a primeira depois dela (limite 08:00 → aviso 08:30;
+          // 08:10 → 08:30). Janela maior mandava o MESMO alerta 2-3 vezes, e
+          // alerta repetido é alerta que o gestor silencia.
+          // A rodada de :00/:30 não é pontual (a Vercel atrasa e pula chamadas) e
+          // o aviso de cada checklist sai UMA vez por dia (reservarAviso abaixo),
+          // então a janela ganhou folga de duas horas: um minuto de atraso na
+          // execução não perde mais o aviso para sempre.
+          if (minutosAtual > minutosProg && minutosAtual - minutosProg <= JANELA_DO_ATRASO_DO_CHECKLIST_MIN) {
             // Já houve submissão HOJE? "Hoje" no dia de SÃO PAULO expresso no
             // relógio UTC do banco — com created_at::date (UTC), o checklist
             // preenchido depois das 21h contava como amanhã: o cron cobrava
@@ -7119,6 +8101,10 @@ export default async function handler(req, res) {
               const contaDaLoja = adminRows.find(r => r.role === 'admin' || r.role === 'master') || adminRows[0];
               if (!contaEmDia(contaDaLoja)) continue;
 
+              // Já avisei hoje sobre este checklist? Chamada repetida do cron
+              // (ou a rodada seguinte, agora que a janela é maior) não reenvia.
+              if (!(await reservarAviso(cl.store, dataHoje, 'checklist_atrasado:' + cl.id))) continue;
+
               for (const adminData of await comNumerosExtras(cl.store, adminRows)) {
                 const isWaChecklistAtrasadoActive = adminData.wa_checklist_atrasado !== false;
                 const isWhatsappActive = adminData.whatsapp_active !== false;
@@ -7128,10 +8114,9 @@ export default async function handler(req, res) {
                   const cleanPhone = targetPhone.replace(/\D/g, '');
                   const fullPhone = numeroWhatsapp(cleanPhone).numero || cleanPhone;
 
-                  const textMsg = `⏰ *FireCheck - Alerta de Checklist Atrasado*\n\n` +
-                    `Atenção! O checklist programado *"${cl.title}"* da loja *${cl.store}* ainda não foi preenchido hoje.\n\n` +
-                    `Horário programado: *${cl.scheduled_date}*\n` +
-                    `Horário limite de tolerância ultrapassado. ⚠️`;
+                  const textMsg = `⏰ *FireCheck - Checklist Atrasado*\n\n` +
+                    `O checklist *"${cl.title}"* da loja *${cl.store}* ainda não foi preenchido hoje.\n\n` +
+                    `Hora limite: *${prazo.hora}*` + (prazo.tarefa ? ` (tarefa "${prazo.tarefa}")` : '') + ` ⚠️`;
 
                   // Guardar a promessa: na Vercel a instância congela quando a
                   // resposta sai — disparar sem await reportava sucesso com a
@@ -7149,6 +8134,9 @@ export default async function handler(req, res) {
                 }
               }
             }
+          }
+          } catch (erroDoChecklist) {
+            console.error(`[Checklist atrasado] falha no checklist ${cl.id}, seguindo para o próximo:`, erroDoChecklist.message);
           }
         }
 
@@ -7187,14 +8175,21 @@ export default async function handler(req, res) {
     // ── Auto-Processador de Pendentes (Piggyback) ─────────────────
     // Roda silenciosamente em CADA request ao backend, sem depender do admin
     if (url.includes('/api/auto-process-pending')) {
-      if (!(await autorizarUsuarioOuInterno(req, res))) return;
+      const quemChama = await autorizarUsuarioOuInterno(req, res);
+      if (!quemChama) return;
+      // Sessão de usuário só toca as submissões da PRÓPRIA loja (o master e o
+      // agendador varrem tudo): cada chamada queima uma das 15 tentativas.
+      const soDaLoja = quemChama !== true && quemChama.role !== 'master';
       try {
         const { rows: pending } = await pool.query(
-          `SELECT id FROM checklist_submissions 
-           WHERE (feedback_info IS NULL OR feedback_info = '{}' OR feedback_info::text = 'null')
+          `SELECT id FROM checklist_submissions
+           WHERE (feedback_info IS NULL OR feedback_info = '{}' OR feedback_info::text = 'null'
+                  OR feedback_info::text ~ '"resultado":\\s*"nao_conferido"')
            AND retry_count < 15
            AND created_at > NOW() - INTERVAL '7 days'
-           ORDER BY created_at DESC LIMIT 3`
+           ${soDaLoja ? 'AND LOWER(TRIM(store)) = LOWER(TRIM($1))' : ''}
+           ORDER BY created_at DESC LIMIT 3`,
+          soDaLoja ? [quemChama.store || ''] : []
         );
         const processed = [];
         for (const row of pending) {
@@ -7214,8 +8209,18 @@ export default async function handler(req, res) {
         // Reprocessa a auditoria de IA de uma submissão pelo id. Aberta, era uma
         // torneira de custo: um laço de POSTs queima a cota do Gemini com o
         // cartão da empresa, e ninguém repara até a fatura.
-        if (!(await autorizarUsuarioOuInterno(req, res))) return;
+        const quemChama = await autorizarUsuarioOuInterno(req, res);
+        if (!quemChama) return;
         const { submissionId } = req.body;
+        // Com sessão de usuário, a submissão tem que ser da loja dele: com ids
+        // sequenciais, um laço de POSTs gastava o Gemini e consumia as 15
+        // tentativas de submissões ALHEIAS (que viravam "revisão manual").
+        if (quemChama !== true && quemChama.role !== 'master') {
+          const { rows: dona } = await pool.query('SELECT store FROM checklist_submissions WHERE id = $1', [submissionId]);
+          if (dona.length === 0 || !mesmaLoja(dona[0].store, quemChama.store)) {
+            return res.status(403).json({ error: 'Você só pode reprocessar auditorias da sua própria loja.' });
+          }
+        }
         const result = await processAuditForSubmission(pool, submissionId);
         return res.status(200).json(result);
       }
@@ -7225,6 +8230,8 @@ export default async function handler(req, res) {
       const authUser = await autenticarComLojaAtual(req);
       if (!authUser) return res.status(401).json({ error: 'Token inválido ou ausente.' });
       const store = authUser.role === 'master' ? searchParams.get('store') : authUser.store;
+      // Sem loja, o filtro some e a consulta devolveria as submissões de TODAS as lojas.
+      if (!store && authUser.role !== 'master') return res.status(200).json([]);
       
       // resolved_by_nome: baixas antigas gravaram o e-mail de quem deu baixa;
       // o painel mostra o nome do cadastro no lugar.
@@ -7310,8 +8317,18 @@ export default async function handler(req, res) {
       if (!authUser) return res.status(401).json({ error: 'Token inválido ou ausente.' });
       const store = authUser.role === 'master' ? searchParams.get('store') : authUser.store;
       if (method === 'GET') {
+        // Sem loja, o filtro sumia e a consulta devolvia as câmeras de TODAS as
+        // lojas. Só o master lista sem escolher uma.
+        if (!store && authUser.role !== 'master') return res.status(200).json([]);
         const { rows } = await pool.query('SELECT * FROM store_cameras' + (store ? ' WHERE store = $1' : '') + ' ORDER BY id DESC', store ? [store] : []);
-        return res.status(200).json(rows.map(r => ({ ...r, ai_commands: typeof r.ai_commands === 'string' ? JSON.parse(r.ai_commands) : r.ai_commands })));
+        // Usuário e senha da câmera só voltam para quem a administra: eles
+        // ficam em texto no banco e o funcionário só precisa do nome e da regra.
+        const administraCameras = ['admin', 'master', 'gestor'].includes(authUser.role);
+        return res.status(200).json(rows.map(({ username, password, ...r }) => ({
+          ...r,
+          ...(administraCameras ? { username, password } : {}),
+          ai_commands: typeof r.ai_commands === 'string' ? JSON.parse(r.ai_commands) : r.ai_commands,
+        })));
       }
       // Escrever câmera é ato de gestão, e a loja NUNCA vem do corpo (só o
       // master escolhe loja): o corpo dizia a loja no POST/PUT e o DELETE
@@ -7988,6 +9005,17 @@ Responda APENAS com JSON válido.`;
     // ao FireHub (só firehubfood.com.br, urlDoFirehubPermitida) se ela é dele e
     // de qual loja. A conta nasce parada ('desligado') e só funciona quando um
     // módulo for ligado lá — senão seria uma conta sem vencimento de graça.
+    //
+    // Desde 30/10/2026 a conta não tem senha própria: o dono entra com a do
+    // FireHub (senhaDoFirehubConfere) ou pelo "Abrir o FireCheck" de lá. A senha
+    // daqui é sorteada e não sai para ninguém.
+    //
+    // E-mail que já tem conta aqui: se ela já é desta mesma loja do FireHub
+    // (o FireHub perdeu a ligação e pede de novo), só troca a chave. De outra
+    // loja ou sem ligação, recusa: o FireHub não confirma o e-mail no cadastro,
+    // e ligar só pelo e-mail entregaria a conta de alguém a quem cadastrasse
+    // uma loja lá com esse e-mail. O dono prova uma vez com a senha daqui, no
+    // quadro "Conectar o FireCheck" (/firehub/conectar).
     if (url.includes('/api/integracoes/firehub/criar-conta')) {
       if (method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
       const { chave, firehubLojaId, urlDoFirehub } = req.body || {};
@@ -8001,16 +9029,26 @@ Responda APENAS com JSON válido.`;
       if (!m || m.recusou || String(m.lojaId) !== idLojaFirehub) return res.status(401).json({ error: 'O FireHub não confirmou esta chave.' });
       const email = String(m.email || '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'A loja do FireHub está sem e-mail válido.' });
-      const { rows: jaExiste } = await pool.query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [email]);
+      const { rows: jaExiste } = await pool.query('SELECT id, role, store, store_name FROM users WHERE LOWER(email) = LOWER($1)', [email]);
       if (jaExiste.length > 0) {
-        return res.status(409).json({ contaExiste: true, error: `O e-mail ${email} já tem conta no FireCheck. Conecte com a senha dela no quadro "Conectar o FireCheck".` });
+        const conta = jaExiste[0];
+        const daMesmaLoja = conta.role === 'admin' && conta.store
+          ? (await pool.query(
+              'UPDATE integracao_firehub SET chave = $3, url = $4 WHERE firehub_loja_id = $1 AND LOWER(TRIM(store)) = LOWER(TRIM($2)) RETURNING store',
+              [idLojaFirehub, conta.store, chave, urlFirehub]
+            )).rows[0]
+          : null;
+        if (daMesmaLoja) {
+          console.log(`[FireHub] conta "${daMesmaLoja.store}" (${email}) religada pelo FireHub à loja ${idLojaFirehub}.`);
+          return res.status(200).json({ ok: true, store: daMesmaLoja.store, storeName: conta.store_name || daMesmaLoja.store, email });
+        }
+        return res.status(409).json({ contaExiste: true, error: `O e-mail ${email} já tem conta no FireCheck. Para ligar, confirme uma vez a senha do FireCheck no quadro "Conectar o FireCheck", acima.` });
       }
       const { rows: ligada } = await pool.query('SELECT store FROM integracao_firehub WHERE firehub_loja_id = $1 LIMIT 1', [idLojaFirehub]);
       if (ligada.length > 0) return res.status(409).json({ error: 'Esta loja do FireHub já está conectada a um FireCheck.' });
 
       const nomeDaLoja = String(m.loja || '').trim().slice(0, 200) || 'Minha loja';
-      const senha = Array.from({ length: 10 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[crypto.randomInt(31)]).join('');
-      const hash = await bcrypt.hash(senha, 12);
+      const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
       const store = await gerarChaveDeLoja(nomeDaLoja);
       try {
         await pool.query(
@@ -8028,7 +9066,47 @@ Responda APENAS com JSON válido.`;
         [store, idLojaFirehub, nomeDaLoja, chave, urlFirehub, email]
       );
       console.log(`[FireHub] conta "${store}" (${email}) criada pelo FireHub para a loja ${idLojaFirehub}.`);
-      return res.status(200).json({ ok: true, store, storeName: nomeDaLoja, email, senha });
+      return res.status(200).json({ ok: true, store, storeName: nomeDaLoja, email });
+    }
+
+    // link-de-entrada: o servidor do FireHub pede o bilhete do "Abrir o
+    // FireCheck" (chave da ligação no Bearer). O bilhete leva a marca da última
+    // leitura do FireHub (firehub_sincronizado_em) do dono; /firehub/entrar
+    // troca a marca ao usar, e o mesmo bilhete não entra duas vezes.
+    if (url.includes('/api/integracoes/firehub/link-de-entrada')) {
+      if (method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
+      const chave = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+      if (chave.length < 32) return res.status(401).json({ error: 'Chave ausente ou inválida.' });
+      const { rows: integ } = await pool.query('SELECT store FROM integracao_firehub WHERE chave = $1 LIMIT 1', [chave]);
+      if (integ.length === 0) return res.status(401).json({ error: 'Ligação não encontrada.' });
+      const { rows: donos } = await pool.query(
+        "SELECT id, firehub_sincronizado_em::text AS marca FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role = 'admin' LIMIT 1",
+        [integ[0].store]
+      );
+      if (!donos[0]) return res.status(404).json({ error: 'A conta do FireCheck desta ligação não existe mais.' });
+      const bilhete = jwt.sign({ id: donos[0].id, marca: donos[0].marca }, SEGREDO_DA_ENTRADA_PELO_FIREHUB, { expiresIn: '2m' });
+      return res.status(200).json({ ok: true, bilhete });
+    }
+
+    // entrar: o navegador troca o bilhete pelo login do dono, com a mesma
+    // régua do login com senha (concluirLogin: relê o FireHub, conta parada
+    // não entra).
+    if (url.includes('/api/integracoes/firehub/entrar')) {
+      if (method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
+      const vencido = { status: 'error', error: 'Este link do FireHub já foi usado ou venceu. Volte ao painel do FireHub e clique em "Abrir o FireCheck" de novo.' };
+      let p;
+      try { p = jwt.verify(String((req.body || {}).bilhete || ''), SEGREDO_DA_ENTRADA_PELO_FIREHUB); } catch { return res.status(401).json(vencido); }
+      // Uso único: só passa quem ainda tem a marca de quando o bilhete saiu.
+      const { rows: [user] } = await pool.query(
+        `UPDATE users SET firehub_sincronizado_em = NOW()
+          WHERE id = $1 AND role = 'admin' AND firehub_sincronizado_em::text IS NOT DISTINCT FROM $2
+          RETURNING *`,
+        [p.id, p.marca ?? null]
+      );
+      if (!user) return res.status(401).json(vencido);
+      const saida = await concluirLogin(user);
+      if (saida.status === 200) console.log(`[FireHub] ${user.email} entrou pelo painel do FireHub.`);
+      return res.status(saida.status).json(saida.corpo);
     }
 
     // conta: o FireHub confere, antes de ligar um módulo, se ele já é pago
@@ -8316,8 +9394,12 @@ Responda APENAS com JSON válido.`;
         const valores = [];
         if (lojaConsulta) { valores.push(lojaConsulta); condicoes.push(`LOWER(TRIM(store)) = LOWER(TRIM($${valores.length}))`); }
         if (tipoFiltro === 'descarte' || tipoFiltro === 'ocorrencia') { valores.push(tipoFiltro); condicoes.push(`tipo = $${valores.length}`); }
-        if (inicio) { valores.push(inicioDoDiaEmUTC(inicio)); condicoes.push(`created_at >= $${valores.length}`); }
-        if (fim) { valores.push(fimDoDiaEmUTC(fim)); condicoes.push(`created_at <= $${valores.length}`); }
+        // ocorrencias.created_at guarda a hora de PAREDE de São Paulo (e não UTC,
+        // como checklist_submissions): o corte do dia é 00:00–23:59 do próprio
+        // dia. Com o corte em UTC (03:00), o que acontece de 00:00 às 02:59
+        // aparecia no dia anterior e sumia do dia certo.
+        if (inicio) { valores.push(inicio + ' 00:00:00'); condicoes.push(`created_at >= $${valores.length}`); }
+        if (fim) { valores.push(fim + ' 23:59:59.999'); condicoes.push(`created_at <= $${valores.length}`); }
 
         const { rows } = await pool.query(
           `SELECT * FROM ocorrencias ${condicoes.length ? 'WHERE ' + condicoes.join(' AND ') : ''} ORDER BY created_at DESC LIMIT 200`,
@@ -8401,25 +9483,8 @@ Responda APENAS com JSON válido.`;
             });
 
             const base64Data = photoBase64.split(',')[1] || photoBase64;
-            const criterioLimpo = typeof criteria === 'string' ? criteria.trim().slice(0, 600) : '';
-            const prompt = `Você confere a foto que um funcionário acabou de tirar como prova de uma tarefa.
-
-TAREFA: "${taskText}"
-${criterioLimpo ? `O QUE O GESTOR EXIGE NESTA FOTO: "${criterioLimpo}"` : 'O gestor não escreveu um critério específico: julgue apenas pelo texto da tarefa, e seja generoso.'}
-
-Como julgar:
-- Verifique somente se a tarefa foi cumprida${criterioLimpo ? ' segundo o critério acima' : ''}. Ignore bagunça de fundo, itens irrelevantes, enquadramento e iluminação.
-- Reprovar tem custo alto: acusa uma pessoa de não ter feito o trabalho. Só reprove quando a foto mostrar CLARAMENTE que a tarefa não foi cumprida.
-- Foto escura, tremida, cortada, distante ou ambígua NÃO é reprovação: é "incerto".
-- Se você não conseguiria defender a reprovação olhando a pessoa nos olhos, o resultado é "incerto".
-
-Responda ESTRITAMENTE em JSON:
-{"resultado": "aprovado" | "reprovado" | "incerto", "mensagem": "string", "confianca": "alta" | "media" | "baixa"}
-
-A mensagem é lida pelo próprio funcionário, no celular:
-- aprovado: um elogio de até 8 palavras.
-- reprovado: diga em uma frase curta e concreta O QUE FALTA para ele refazer a foto certa. Sem rodeio, sem julgar a pessoa. Exemplo: "A lixeira ao lado da pia ainda está cheia."
-- incerto: diga o que atrapalhou de ver. Exemplo: "A foto ficou escura demais para conferir."`;
+            // A régua é a mesma da auditoria de fundo (promptDaConferencia).
+            const prompt = promptDaConferencia(taskText, criteria);
 
             const result = await model.generateContent([
               prompt,
@@ -8429,23 +9494,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
             const response = await result.response;
             const text = response.text();
 
-            // Extração robusta de JSON para evitar quebra com markdown (```json ... ```)
-            const jsonMatch = text.match(/\{[\s\S]*\}/);
-            const cleanJson = jsonMatch ? jsonMatch[0] : text;
-
-            const bruto = JSON.parse(cleanJson);
-
-            // Normaliza para o vocabulário da tela. Só vira reprovação o que veio
-            // reprovado E com confiança alta — o resto não acusa ninguém.
-            const r = String(bruto.resultado || (bruto.approved === false ? 'reprovado' : 'aprovado')).toLowerCase();
-            const confianca = String(bruto.confianca || '').toLowerCase();
-            let resultado;
-            if (r === 'reprovado') resultado = confianca === 'alta' ? 'reprovado' : 'nao_conferido';
-            else if (r === 'aprovado') resultado = 'aprovado';
-            else resultado = 'nao_conferido';
-
-            const mensagem = String(bruto.mensagem || bruto.message || '').slice(0, 300)
-              || (resultado === 'aprovado' ? 'Foto conferida.' : 'Não foi possível conferir esta foto.');
+            const { resultado, mensagem, confianca } = lerVereditoDaIa(text);
 
             return res.status(200).json({
               taskId,
@@ -8480,7 +9529,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
     }
     // --- Tracking Endpoints ---
     if (url.includes('/api/ping')) {
-      const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+      const clientIp = ipDoVisitante(req);
       const userAgent = req.headers['user-agent'] || '';
       const isMobile = /mobile|android|iphone|ipad|phone/i.test(userAgent);
       const deviceType = isMobile ? 'mobile' : 'desktop';
@@ -8492,7 +9541,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
 
     if (url.includes('/api/track-video')) {
       if (method === 'POST') {
-        const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+        const clientIp = ipDoVisitante(req);
         await pool.query("INSERT INTO video_plays (ip, play_date) VALUES ($1, (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date) ON CONFLICT (ip, play_date) DO NOTHING", [clientIp]);
         return res.status(200).json({ success: true });
       }
@@ -8500,13 +9549,17 @@ A mensagem é lida pelo próprio funcionário, no celular:
 
     if (url.includes('/api/track-quiz-video')) {
       if (method === 'POST') {
-        const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+        const clientIp = ipDoVisitante(req);
         await pool.query("INSERT INTO quiz_video_plays (ip, play_date) VALUES ($1, (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date) ON CONFLICT (ip, play_date) DO NOTHING", [clientIp]);
         return res.status(200).json({ success: true });
       }
     }
 
     if (url.includes('/api/live-visitors')) {
+      // Painel do suporte: o número de visitantes do site não é de nenhum cliente.
+      const quemVe = await autenticarComLojaAtual(req);
+      if (!quemVe) return res.status(401).json({ error: 'Token inválido ou ausente.' });
+      if (quemVe.role !== 'master') return res.status(403).json({ error: 'Sem permissão para esta ação.' });
       await pool.query(`DELETE FROM live_pings WHERE last_ping < NOW() - INTERVAL '30 seconds'`);
       const { rows: live } = await pool.query("SELECT COUNT(*) FROM live_pings");
       const { rows: today } = await pool.query("SELECT COUNT(*) FROM site_visits WHERE visit_date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date");
@@ -8524,13 +9577,28 @@ A mensagem é lida pelo próprio funcionário, no celular:
     // --- Quiz Analytics ---
     if (url.includes('/api/track-quiz')) {
       if (method === 'POST') {
-        const { sessionId, step, q1, q2, q3, q4, completed, clickedCta, clickedButton } = req.body;
-        const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+        const { sessionId, step, q1, q2, q3, q4, completed, clickedCta, clickedButton, checkoutPlan } = req.body;
+        // Anúncio de onde a visita veio (utm_content do link do Meta = nome do anúncio).
+        const anuncio = String(req.body.anuncio || '').replace(/\p{Cc}/gu, '').trim().slice(0, 150) || null;
+        const clientIp = ipDoVisitante(req);
+        const planoDoCheckout = /^[a-z0-9_]{3,40}$/.test(String(checkoutPlan || '')) ? String(checkoutPlan) : null;
+        const botao = String(clickedButton || '');
+        const viuPlanos = !!planoDoCheckout || /ver planos|assinar/i.test(botao);
+        const chamouNoZap = /whatsapp|consultor/i.test(botao);
+        // Vídeo da página: o clicked_button guarda só o último clique, então play e fim têm coluna própria.
+        const deuPlay = /^video_(play|fim)$/.test(botao);
+        const viuAteOFim = botao === 'video_fim';
 
         await pool.query(`
-          INSERT INTO quiz_responses (session_id, ip, last_step, q1_answer, q2_answer, q3_answer, q4_answer, completed, clicked_cta, clicked_button)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-          ON CONFLICT (session_id) DO UPDATE SET 
+          INSERT INTO quiz_responses (session_id, ip, last_step, q1_answer, q2_answer, q3_answer, q4_answer, completed, clicked_cta, clicked_button, checkout_plan, clicou_planos, clicou_whatsapp, anuncio, deu_play, video_ate_o_fim)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+          ON CONFLICT (session_id) DO UPDATE SET
+            checkout_plan = COALESCE($11, quiz_responses.checkout_plan),
+            anuncio = COALESCE(quiz_responses.anuncio, $14),
+            deu_play = COALESCE(quiz_responses.deu_play, FALSE) OR $15,
+            video_ate_o_fim = COALESCE(quiz_responses.video_ate_o_fim, FALSE) OR $16,
+            clicou_planos = COALESCE(quiz_responses.clicou_planos, FALSE) OR $12,
+            clicou_whatsapp = COALESCE(quiz_responses.clicou_whatsapp, FALSE) OR $13,
             last_updated_at = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo'),
             last_step = $3,
             q1_answer = COALESCE($4, quiz_responses.q1_answer),
@@ -8540,13 +9608,133 @@ A mensagem é lida pelo próprio funcionário, no celular:
             completed = $8,
             clicked_cta = COALESCE($9, quiz_responses.clicked_cta),
             clicked_button = COALESCE($10, quiz_responses.clicked_button)
-        `, [sessionId, clientIp, step, q1, q2, q3, q4, completed, clickedCta, clickedButton]);
+        `, [sessionId, clientIp, step, q1, q2, q3, q4, completed, clickedCta, clickedButton, planoDoCheckout, viuPlanos, chamouNoZap, anuncio, deuPlay, viuAteOFim]);
 
         return res.status(200).json({ success: true });
       }
     }
 
+    // ── Conversão do site (painel Master, 21/11/2026) ─────────────────────
+    //   GET /api/conversao-do-site?de=AAAA-MM-DD&ate=AAAA-MM-DD  (dias de São Paulo)
+    // Funil: acessos → ficaram 10 s ou mais → viram os planos → foram ao checkout
+    // (o "Assinar" leva direto à Cakto) → compraram (webhook da Cakto, webhook_logs).
+    if (url.includes('/api/conversao-do-site')) {
+      const quemVe = await autenticarComLojaAtual(req);
+      if (!quemVe) return res.status(401).json({ error: 'Token inválido ou ausente.' });
+      if (quemVe.role !== 'master') return res.status(403).json({ error: 'Sem permissão para esta ação.' });
+      const diaSP = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const hojeSP = diaSP(Date.now());
+      const dia = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : hojeSP);
+      let de = dia(searchParams.get('de')), ate = dia(searchParams.get('ate'));
+      if (de > ate) [de, ate] = [ate, de];
+
+      // Visitas: created_at já é hora de São Paulo (default da tabela).
+      const { rows: visitas } = await pool.query(`
+        SELECT EXTRACT(EPOCH FROM (last_updated_at - created_at))::int AS seg,
+               clicked_button, checkout_plan, clicou_planos, clicou_whatsapp, anuncio, deu_play, video_ate_o_fim
+          FROM quiz_responses
+         WHERE last_step = 0 AND created_at::date BETWEEN $1::date AND $2::date
+      `, [de, ate]);
+      // Planos: o "Assinar" guarda plano_ciclo. Antes disso só havia o nome do botão
+      // (sem o ciclo): esses cliques entram como "_sem_ciclo".
+      const planoDaVisita = (v) => v.checkout_plan
+        || (/até 10 pessoas: assinar/i.test(v.clicked_button || '') ? 'checklists10_sem_ciclo'
+          : /até 30 pessoas: assinar/i.test(v.clicked_button || '') ? 'checklists_sem_ciclo' : null);
+      // Quem clicou em algo é gente, mesmo saindo antes de 10 s (o Assinar sai da página na hora).
+      const ficaram = visitas.filter(v => v.seg >= 10 || planoDaVisita(v) || v.clicou_planos || v.clicou_whatsapp || v.clicked_button);
+      const tempos = ficaram.map(v => Math.min(v.seg, 7200));
+      const porPlano = {};
+      const linha = (k) => (porPlano[k] ||= { cliques: 0, compras: 0, valor: 0 });
+      // Por anúncio: o nome vem do utm_content (visitas) e da URL do checkout gravada pela Cakto (compras).
+      const SEM_ANUNCIO = 'Sem anúncio (direto, Google, orgânico)';
+      const porAnuncio = {};
+      const doAnuncio = (k) => (porAnuncio[k || SEM_ANUNCIO] ||= { acessos: 0, checkout: 0, compras: 0, valor: 0 });
+      let checkout = 0, viramPlanos = 0, whatsapp = 0, deramPlay = 0, videoAteOFim = 0;
+      for (const v of visitas) {
+        const p = planoDaVisita(v);
+        // Antes da coluna deu_play só sobrava o play de quem não clicou em mais nada depois.
+        if (v.deu_play || /^video_(play|fim)$/.test(v.clicked_button || '')) deramPlay++;
+        if (v.video_ate_o_fim) videoAteOFim++;
+        doAnuncio(v.anuncio).acessos++;
+        if (p) { checkout++; linha(p).cliques++; doAnuncio(v.anuncio).checkout++; }
+        if (p || v.clicou_planos || /ver planos/i.test(v.clicked_button || '')) viramPlanos++;
+        if (v.clicou_whatsapp || /whatsapp|consultor/i.test(v.clicked_button || '')) whatsapp++;
+      }
+
+      // Compras: o que a Cakto mandou ao webhook. A tabela só existe em produção;
+      // sem ela o painel mostra o funil do site e avisa que as compras não vieram.
+      // A Cakto guarda a URL do checkout com as UTMs que o site repassa (comOrigem em
+      // src/afiliado.js). O formato do payload varia: procura utm_content como campo
+      // ("utm_content":"AD4 — ...") ou dentro de uma URL (utm_content=AD4+%E2%80%94...).
+      const anuncioDaVenda = (d) => {
+        const m = JSON.stringify(d).match(/utm_content(?:"\s*:\s*"|=)([^"&]+)/i);
+        if (!m) return null;
+        try { return decodeURIComponent(m[1].replace(/\+/g, ' ')).trim().slice(0, 150) || null; } catch { return m[1].slice(0, 150); }
+      };
+      const vendas = { compras: 0, valor: 0, lista: [], renovacoes: 0, valorRenovacoes: 0, pixGerado: 0, abandonos: 0, recusadas: 0, reembolsos: 0 };
+      let comprasOk = true;
+      try {
+        const dias = Math.max(2, Math.round((Date.now() - new Date(`${de}T00:00:00-03:00`).getTime()) / 86400000) + 2);
+        const { rows: logs } = await pool.query(
+          `SELECT id, payload, created_at FROM webhook_logs WHERE created_at > NOW() - make_interval(days => $1::int) ORDER BY id`, [dias]);
+        const vistos = new Set();
+        for (const l of logs) {
+          let p; try { p = typeof l.payload === 'string' ? JSON.parse(l.payload) : l.payload; } catch { continue; }
+          if (!p || typeof p !== 'object') continue;
+          const d = (p.data && typeof p.data === 'object') ? p.data : p;
+          const quando = d.paidAt || d.createdAt || l.created_at;
+          const diaDaVenda = diaSP(quando);
+          if (diaDaVenda < de || diaDaVenda > ate) continue;
+          const evento = String(p.event || '').toLowerCase();
+          const palavras = String(d.status || p.status || evento).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+          const tipo = /renew/.test(evento) ? 'renovacao'
+            : /pix_gerado|boleto_gerado|_gerado$/.test(evento) ? 'pix'
+            : /abandon/.test(evento) ? 'abandono'
+            : /refus/.test(evento) ? 'recusada'
+            : /refund|chargeback/.test(evento) ? 'reembolso'
+            : (evento === 'purchase_approved' || (!evento && palavras.some(s => ['paid', 'approved'].includes(s)))) ? 'compra'
+            : null;
+          if (!tipo) continue;
+          const chave = `${tipo}:${d.id || d.refId || `log${l.id}`}`;
+          if (vistos.has(chave)) continue;
+          vistos.add(chave);
+          const valor = Number(d.amount ?? d.baseAmount ?? d.offer?.price) || 0;
+          if (tipo === 'compra') {
+            const nome = `${d.product?.name || ''} ${d.offer?.name || ''}`.trim();
+            const n = nome.toLowerCase();
+            const plano = /10 pessoas|at[eé] 10/.test(n) ? `checklists10_${n.includes('anual') ? 'anual' : 'mensal'}`
+              : /firecheck|checklist/.test(n) ? `checklists_${n.includes('anual') ? 'anual' : 'mensal'}` : 'outro';
+            vendas.compras++; vendas.valor += valor;
+            linha(plano).compras++; linha(plano).valor += valor;
+            const anuncio = anuncioDaVenda(d);
+            doAnuncio(anuncio).compras++; doAnuncio(anuncio).valor += valor;
+            vendas.lista.push({ quando: new Date(quando).toISOString(), oferta: d.offer?.name || d.product?.name || 'Compra', plano, valor, metodo: d.paymentMethod || null, cliente: String(d.customer?.name || '').split(' ')[0] || null, anuncio });
+          } else if (tipo === 'renovacao') { vendas.renovacoes++; vendas.valorRenovacoes += valor; }
+          else if (tipo === 'pix') vendas.pixGerado++;
+          else if (tipo === 'abandono') vendas.abandonos++;
+          else if (tipo === 'recusada') vendas.recusadas++;
+          else vendas.reembolsos++;
+        }
+        vendas.lista.sort((a, b) => b.quando.localeCompare(a.quando));
+      } catch (erro) {
+        comprasOk = false;
+        console.warn('[CONVERSAO] webhook_logs indisponível:', erro?.message);
+      }
+
+      return res.status(200).json({
+        de, ate,
+        acessos: visitas.length,
+        ficaram: ficaram.length,
+        tempoMedioSeg: tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : 0,
+        deramPlay, videoAteOFim, viramPlanos, checkout, whatsapp, porPlano, porAnuncio, comprasOk, ...vendas,
+      });
+    }
+
     if (url.includes('/api/quiz-stats')) {
+      // Devolvia SELECT * de quiz_responses (com o IP de cada visitante) para qualquer um, sem login.
+      const quemVe = await autenticarComLojaAtual(req);
+      if (!quemVe) return res.status(401).json({ error: 'Token inválido ou ausente.' });
+      if (quemVe.role !== 'master') return res.status(403).json({ error: 'Sem permissão para esta ação.' });
       const { rows } = await pool.query(`
         SELECT *, 
                to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS') as created_at_local,
@@ -8563,11 +9751,14 @@ A mensagem é lida pelo próprio funcionário, no celular:
     if (url.includes('/api/track-event')) {
       if (method === 'POST') {
         const { sessionId, eventType, eventData, page, deviceType } = req.body;
-        const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+        const clientIp = ipDoVisitante(req);
+        // Rota pública: sem teto, qualquer um gravava megabytes por chamada.
+        const dadosDoEvento = JSON.stringify(eventData);
+        if (dadosDoEvento && dadosDoEvento.length > 8000) return res.status(413).json({ error: 'Evento grande demais.' });
         await pool.query(`
           INSERT INTO behavior_events (session_id, ip, event_type, event_data, page, device_type)
           VALUES ($1, $2, $3, $4, $5, $6)
-        `, [sessionId, clientIp, eventType, JSON.stringify(eventData), page, deviceType]);
+        `, [sessionId, clientIp, eventType, dadosDoEvento, page, deviceType]);
         return res.status(200).json({ success: true });
       }
     }
@@ -8594,7 +9785,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
 
       if (method === 'GET') {
         const { rows } = await pool.query(
-          `SELECT u.id AS user_id, u.name AS nome, u.ponto_modo, r.cadastrado_em, r.cadastrado_por
+          `SELECT u.id AS user_id, u.name AS nome, u.ponto_modo, (u.ponto_pin_hash IS NOT NULL) AS tem_pin, r.cadastrado_em, r.cadastrado_por
              FROM users u LEFT JOIN ponto_rostos r ON r.user_id = u.id
             WHERE LOWER(TRIM(u.store)) = LOWER(TRIM($1)) AND u.role <> 'master'
             ORDER BY u.name`,
@@ -8607,9 +9798,36 @@ A mensagem é lida pelo próprio funcionário, no celular:
             user_id: r.user_id,
             nome: r.nome,
             ponto_modo: modoDePonto(r.ponto_modo),
+            pin: !!r.tem_pin,
             rosto: r.cadastrado_em ? { cadastrado_em: r.cadastrado_em, cadastrado_por: r.cadastrado_por } : null,
           })),
         });
+      }
+
+      // PIN da maquininha: POST { userId } sorteia um novo (aparece só nesta
+      // resposta, para o gestor passar à pessoa); DELETE ?userId= tira.
+      if (url.includes('/api/rostos/pin')) {
+        const alvo = await alvoDaLoja(searchParams.get('userId') || req.body?.userId);
+        if (!alvo) return res.status(404).json({ error: 'Funcionário não encontrado nesta loja.' });
+        if (method === 'POST') {
+          for (let tentativa = 0; tentativa < 30; tentativa++) {
+            const pin = String(crypto.randomInt(0, 10000)).padStart(4, '0');
+            try {
+              await pool.query('UPDATE users SET ponto_pin_hash = $1 WHERE id = $2', [hashDoPin(alvo.store, pin), alvo.id]);
+              return res.status(200).json({ success: true, pin });
+            } catch (e) {
+              if (e.code !== '23505') throw e; // PIN de um colega: sorteia outro
+            }
+          }
+          return res.status(409).json({ error: 'Não achei um PIN livre. Tente de novo.' });
+        }
+        if (method === 'DELETE') {
+          await pool.query('UPDATE users SET ponto_pin_hash = NULL WHERE id = $1', [alvo.id]);
+          // Sem PIN e sem rosto, "só no ponto da loja" trancaria a pessoa fora.
+          await pool.query("UPDATE users SET ponto_modo = NULL WHERE id = $1 AND ponto_modo = 'loja' AND NOT EXISTS (SELECT 1 FROM ponto_rostos WHERE user_id = $1)", [alvo.id]);
+          return res.status(200).json({ success: true });
+        }
+        return res.status(405).json({ error: 'Método não suportado.' });
       }
 
       if (url.includes('/api/rostos/modo') && method === 'PUT') {
@@ -8620,8 +9838,9 @@ A mensagem é lida pelo próprio funcionário, no celular:
         // "Só no ponto da loja" sem rosto cadastrado trancaria a pessoa fora
         // do ponto: nem a conta dela, nem o tablet aceitariam a batida.
         if (modo === 'loja') {
-          const { rows: temRosto } = await pool.query('SELECT 1 FROM ponto_rostos WHERE user_id = $1', [alvo.id]);
-          if (temRosto.length === 0) return res.status(400).json({ error: 'Cadastre o rosto antes de deixar o funcionário só no ponto da loja.' });
+          const { rows: temRosto } = await pool.query(
+            'SELECT 1 FROM users u WHERE u.id = $1 AND (u.ponto_pin_hash IS NOT NULL OR EXISTS (SELECT 1 FROM ponto_rostos r WHERE r.user_id = u.id))', [alvo.id]);
+          if (temRosto.length === 0) return res.status(400).json({ error: 'Cadastre o rosto ou gere o PIN da maquininha antes de deixar o funcionário só no ponto da loja.' });
         }
         await pool.query('UPDATE users SET ponto_modo = $1 WHERE id = $2', [modo, alvo.id]);
         return res.status(200).json({ success: true, ponto_modo: modo });
@@ -8662,7 +9881,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         await pool.query('DELETE FROM ponto_rostos WHERE user_id = $1', [alvo.id]);
         // Sem rosto, "só no ponto da loja" deixaria a pessoa sem ter onde
         // bater: volta a valer a própria conta.
-        await pool.query("UPDATE users SET ponto_modo = NULL WHERE id = $1 AND ponto_modo = 'loja'", [alvo.id]);
+        await pool.query("UPDATE users SET ponto_modo = NULL WHERE id = $1 AND ponto_modo = 'loja' AND ponto_pin_hash IS NULL", [alvo.id]);
         return res.status(200).json({ success: true });
       }
       return res.status(405).json({ error: 'Método não suportado.' });
@@ -8686,9 +9905,18 @@ A mensagem é lida pelo próprio funcionário, no celular:
         if (!gestorQ) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
         if (!(await podeGerirPonto(gestorQ))) return res.status(403).json({ error: 'Somente o administrador ou gestor cuida do ponto da loja.' });
         const store = gestorQ.store;
+        if (url.includes('/api/quiosque/aparelhos/codigo') && method === 'POST') {
+          const nomeAp = String(req.body?.nome || '').trim().slice(0, 80) || 'Maquininha';
+          const codigo = String(crypto.randomInt(0, 100000000)).padStart(8, '0');
+          await pool.query(
+            `INSERT INTO ponto_codigos_aparelho (store, nome, codigo_hash, criado_por, expira_em) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '10 minutes')`,
+            [store, nomeAp, hashDoCodigoDoAparelho(codigo), gestorQ.email || 'Gestor']
+          );
+          return res.status(200).json({ codigo, minutos: 10 });
+        }
         if (method === 'GET') {
           const { rows } = await pool.query(
-            `SELECT id, nome, criado_por, criado_em, ultimo_uso_em FROM ponto_quiosques
+            `SELECT id, nome, COALESCE(tipo, 'tablet') AS tipo, criado_por, criado_em, ultimo_uso_em FROM ponto_quiosques
               WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND revogado_em IS NULL ORDER BY criado_em DESC`,
             [store]
           );
@@ -8717,6 +9945,36 @@ A mensagem é lida pelo próprio funcionário, no celular:
         return res.status(405).json({ error: 'Método não suportado.' });
       }
 
+      // A maquininha troca o código de 8 números pelo token do aparelho (uma vez).
+      if (url.includes('/api/quiosque/parear') && method === 'POST') {
+        const ip = origemDaRequisicao(req);
+        const chave = rateLimitKey(ip, `parear:${ip}`);
+        if (!checkRateLimit(chave)) return res.status(429).json({ error: 'Muitos códigos errados. Aguarde alguns minutos.' });
+        const codigo = String(req.body?.codigo || '').replace(/\D/g, '');
+        const { rows: usados } = codigo.length !== 8 ? { rows: [] } : await pool.query(
+          `UPDATE ponto_codigos_aparelho SET usado_em = NOW()
+            WHERE id = (SELECT id FROM ponto_codigos_aparelho WHERE codigo_hash = $1 AND usado_em IS NULL AND expira_em > NOW() ORDER BY criado_em DESC LIMIT 1)
+              AND usado_em IS NULL
+            RETURNING store, nome, criado_por`,
+          [hashDoCodigoDoAparelho(codigo)]
+        );
+        if (usados.length === 0) {
+          registerLoginFailure(chave);
+          return res.status(404).json({ error: 'Código errado, vencido ou já usado. Gere outro no FireCheck (Ponto › Ponto da loja).' });
+        }
+        const { store, nome, criado_por } = usados[0];
+        const token = 'fcq_' + crypto.randomBytes(32).toString('hex');
+        await pool.query(
+          "INSERT INTO ponto_quiosques (store, nome, token_hash, criado_por, tipo) VALUES ($1, $2, $3, $4, 'maquininha')",
+          [store, nome, crypto.createHash('sha256').update(token).digest('hex'), criado_por]
+        );
+        const { rows: lojas } = await pool.query(
+          "SELECT COALESCE(NULLIF(TRIM(store_name), ''), store) AS nome FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND role IN ('admin', 'master') ORDER BY (role = 'admin') DESC LIMIT 1",
+          [store]
+        );
+        return res.status(200).json({ token, aparelho: nome, loja: lojas[0]?.nome || store });
+      }
+
       const aparelho = await quiosqueDoToken(req);
       if (!aparelho) return res.status(401).json({ error: 'Este aparelho não é mais o ponto da loja. Peça ao gestor para ativar de novo.', quiosqueRevogado: true });
 
@@ -8743,6 +10001,8 @@ A mensagem é lida pelo próprio funcionário, no celular:
         if (u && u.password && senha) {
           confere = u.password.startsWith('$2') ? await bcrypt.compare(String(senha), u.password) : String(senha) === u.password;
         }
+        // O dono da loja ligada ao FireHub sabe a senha de lá, não a daqui.
+        if (!confere && u && senha) confere = await senhaDoFirehubConfere(u, senha);
         const daLoja = u && (u.role === 'master' || mesmaLoja(u.store, aparelho.store));
         if (!confere || !daLoja || !(await podeGerirPonto({ id: u.id, role: u.role }))) {
           registerLoginFailure(chave);
@@ -8756,7 +10016,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       if (!dono || !contaEmDia(dono) || !(dono.ponto_active || dono.status === 'trial')) {
         return res.status(403).json({ error: 'O ponto desta loja não está ativo. Fale com o dono da loja.' });
       }
-      const tz = dono.timezone || 'America/Sao_Paulo';
+      const tz = fusoDaLoja(dono.timezone);
 
       // O funcionário que o aparelho diz ter reconhecido: tem que ser desta
       // loja, ter rosto cadastrado e bater no ponto da loja.
@@ -8777,6 +10037,58 @@ A mensagem é lida pelo próprio funcionário, no celular:
       // saída; nada hoje mas um turno aberto há menos de 16 h (noturno que
       // passou da meia-noite) → saída; senão, entrada.
       const proximaDoFuncionario = (userId) => proximaBatidaDoFuncionario(userId, tz);
+
+      if (url.includes('/api/quiosque/loja') && method === 'GET') {
+        return res.status(200).json({ loja: dono.store_name || aparelho.store, aparelho: aparelho.nome });
+      }
+
+      // Batida na maquininha: o PIN diz quem é. O resto é o caminho do tablet
+      // (tipo pela sequência, trava de 60 s, comprovante) e a resposta traz o
+      // comprovante para a maquininha imprimir na bobina.
+      if (url.includes('/api/quiosque/bater-pin') && method === 'POST') {
+        const chave = rateLimitKey(origemDaRequisicao(req), `pin:${aparelho.id}`);
+        if (!checkRateLimit(chave)) {
+          return res.status(429).json({ error: `Muitos PINs errados. Espere ${Math.max(1, Math.ceil(segundosDeEspera(chave) / 60))} min e tente de novo.` });
+        }
+        const { pin, selfie, deviceInfo } = req.body || {};
+        const digitado = String(pin || '').replace(/\D/g, '');
+        if (digitado.length !== 4) return res.status(400).json({ error: 'Digite os 4 números do seu PIN.' });
+        const { rows: achados } = await pool.query(
+          'SELECT id, name, store, role, ponto_modo FROM users WHERE ponto_pin_hash = $1',
+          [hashDoPin(aparelho.store, digitado)]
+        );
+        const f = achados[0];
+        if (!f || f.role === 'master' || !mesmaLoja(f.store, aparelho.store)) {
+          registerLoginFailure(chave);
+          return res.status(403).json({ error: 'PIN não encontrado. Confira e digite de novo.' });
+        }
+        if (modoDePonto(f.ponto_modo) === 'conta') {
+          return res.status(403).json({ error: `${f.name}, o seu ponto é batido pela sua conta no app, não na maquininha.` });
+        }
+        const { rows: recente } = await pool.query(
+          `SELECT 1 FROM ponto_records WHERE user_id = $1 AND marcado_em > now() - INTERVAL '60 seconds' AND ${VALIDA} LIMIT 1`,
+          [f.id]
+        );
+        if (recente.length > 0) return res.status(409).json({ error: `${f.name}, o seu ponto acabou de ser registrado.` });
+        const { tipo, rotulo } = await proximaDoFuncionario(f.id);
+        // registrarBatidaDePonto responde sozinha; aqui a resposta é guardada
+        // para ir junto com o comprovante.
+        let situacao = 200;
+        let corpo = null;
+        const resposta = { status(c) { situacao = c; return resposta; }, json(b) { corpo = b; return resposta; } };
+        await registrarBatidaDePonto(resposta, {
+          userId: f.id, userName: f.name, store: f.store, type: tipo,
+          latitude: null, longitude: null, accuracy: null,
+          selfie: typeof selfie === 'string' && selfie.startsWith('data:image') ? selfie : null, address: null,
+          deviceInfo: JSON.stringify({ ...(deviceInfo && typeof deviceInfo === 'object' ? deviceInfo : {}), quiosque: aparelho.nome, maquininha: true, metodo: 'pin', rotulo }),
+          origem: 'quiosque', quiosqueId: aparelho.id,
+        });
+        if (situacao !== 200 || !corpo?.record) return res.status(situacao).json(corpo || { error: 'Não deu para registrar o ponto.' });
+        // Zera o freio só com a batida gravada: zerar ao achar o PIN deixava
+        // alternar 3 palpites com o próprio PIN e tentar o dos colegas sem fim.
+        limparFreioDaConta(chave);
+        return res.status(200).json({ success: true, nome: f.name, tipo, rotulo, comprovante: await dadosDoComprovante(corpo.record) });
+      }
 
       if (url.includes('/api/quiosque/rostos') && method === 'GET') {
         const { rows } = await pool.query(
@@ -8856,9 +10168,13 @@ A mensagem é lida pelo próprio funcionário, no celular:
       if (!authPonto) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
       // A loja vem do token, não do cliente. Só o master consulta outras lojas.
       if (authPonto.role !== 'master') {
-        const lojaPedida = searchParams.get('store') || (req.body && req.body.store);
-        if (lojaPedida && String(lojaPedida).trim().toLowerCase() !== String(authPonto.store || '').trim().toLowerCase()) {
-          return res.status(403).json({ error: 'Você só pode acessar dados de ponto da sua própria loja.' });
+        // As DUAS origens são conferidas: com "query || corpo", uma query certa
+        // escondia um corpo apontando para outra loja, e o handler (que lê o
+        // corpo) gravava a batida na loja alheia.
+        for (const lojaPedida of [searchParams.get('store'), req.body && req.body.store]) {
+          if (lojaPedida && String(lojaPedida).trim().toLowerCase() !== String(authPonto.store || '').trim().toLowerCase()) {
+            return res.status(403).json({ error: 'Você só pode acessar dados de ponto da sua própria loja.' });
+          }
         }
       }
     }
@@ -8969,7 +10285,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
     // Os comprovantes do próprio trabalhador (a Portaria pede os das últimas 48 h
     // disponíveis; aqui ficam os de 31 dias).
     if (url.includes('/api/ponto/comprovantes') && method === 'GET') {
-      const tz = await fusoDaLoja(lojaDoPonto);
+      const tz = await fusoDaLojaPorNome(lojaDoPonto);
       const { rows } = await pool.query(
         `SELECT id, nsr, type, hash, to_char(timestamp, 'DD/MM/YYYY HH24:MI') AS quando, desconsiderada
            FROM ponto_records WHERE user_id = $1 AND nsr IS NOT NULL AND marcado_em > now() - INTERVAL '31 days'
@@ -8987,22 +10303,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       if (!m || (authPonto.role !== 'master' && !mesmaLoja(m.store, authPonto.store))) return res.status(404).json({ error: 'Marcação não encontrada.' });
       if (String(m.user_id) !== String(authPonto.id) && !(await podeGerirPonto(authPonto))) return res.status(403).json({ error: 'Este comprovante é de outro trabalhador.' });
       if (!m.nsr) return res.status(404).json({ error: 'Só a marcação feita no ponto tem comprovante (esta foi incluída pelo gestor).' });
-      const empresa = await empresaDaLoja(m.store);
-      const rep = dadosDoRep();
-      const tz = empresa.tz;
-      const dados = {
-        titulo: 'Comprovante de Registro de Ponto do Trabalhador',
-        nsr: String(m.nsr).padStart(9, '0'),
-        empregador: { nome: empresa.razaoSocial, doc: empresa.doc, tipoDoc: empresa.tipoDoc, local: empresa.local },
-        trabalhador: { nome: m.user_name, cpf: m.cpf || null },
-        dataHora: dhDoLeiaute(m.marcado_em, tz),
-        quando: new Date(m.marcado_em).toLocaleString('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        tipo: m.type === 'entrada' ? 'Entrada' : 'Saída',
-        rep: rep.inpi ? `REP-P · registro no INPI nº ${rep.inpi}` : 'Registro eletrônico FireCheck (não é relógio certificado REP-P)',
-        coletor: { '01': 'aplicativo', '02': 'navegador', '04': 'ponto da loja (tablet)' }[m.coletor] || 'outro',
-        hash: m.hash,
-        desconsiderada: !!m.desconsiderada,
-      };
+      const dados = await dadosDoComprovante(m);
       if (searchParams.get('formato') === 'json') return res.status(200).json(dados);
       const { default: PDFDocument } = await import('pdfkit');
       const doc = new PDFDocument({ size: [226, 420], margin: 14 });
@@ -9179,7 +10480,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         }
       }
       // Buscar timezone da loja
-      const tz = await fusoDaLoja(store || authPonto.store);
+      const tz = await fusoDaLojaPorNome(store || authPonto.store);
       const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
       // hora_local vem formatada pelo próprio Postgres. A coluna timestamp é
       // "without time zone" e já guarda a hora de parede da loja
@@ -9226,7 +10527,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       const month = searchParams.get('month'); // yyyy-mm
       if (!store || !month) return res.status(400).json({ error: 'store e month obrigatórios' });
       // Buscar timezone da loja
-      const tz = await fusoDaLoja(store);
+      const tz = await fusoDaLojaPorNome(store);
       const startDate = `${month}-01`;
       const endDate = new Date(parseInt(month.split('-')[0]), parseInt(month.split('-')[1]), 0).toISOString().split('T')[0];
       // Data e hora formatadas no banco: o valor guardado já é a hora de parede da
@@ -9271,7 +10572,9 @@ A mensagem é lida pelo próprio funcionário, no celular:
       if (!(await podeGerirPonto(authPonto))) {
         return res.status(403).json({ error: 'Somente o administrador ou gestor pode lançar ponto manual.' });
       }
-      const { userId, userName, store, type, timestamp, notes } = req.body;
+      const { userId, userName, type, timestamp, notes } = req.body;
+      // A loja do lançamento é a do token; só o master informa outra.
+      const store = authPonto.role === 'master' ? req.body.store : authPonto.store;
       if (!userId || !userName || !store || !type || !timestamp) {
         return res.status(400).json({ error: 'userId, userName, store, type e timestamp são obrigatórios' });
       }
@@ -9304,7 +10607,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         "SELECT timezone, fechamento_dia FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1)) AND (role = 'admin' OR role = 'master') ORDER BY (role = 'admin') DESC LIMIT 1",
         [store]
       );
-      const tz = donos[0]?.timezone || 'America/Sao_Paulo';
+      const tz = fusoDaLoja(donos[0]?.timezone);
       const hoje = new Date().toLocaleDateString('en-CA', { timeZone: tz });
       const ehData = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
       const inicio = ehData(searchParams.get('inicio')) ? searchParams.get('inicio') : inicioDoPeriodoDeFechamento(donos[0]?.fechamento_dia, hoje);
@@ -9334,7 +10637,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
       );
       if (donos.length === 0) return res.status(404).json({ error: 'Loja não encontrada.' });
       const dono = donos[0];
-      const hoje = new Date().toLocaleDateString('en-CA', { timeZone: dono.timezone || 'America/Sao_Paulo' });
+      const hoje = new Date().toLocaleDateString('en-CA', { timeZone: fusoDaLoja(dono.timezone) });
       const atual = { inicio: inicioDoPeriodoDeFechamento(dono.fechamento_dia, hoje), fim: fimDoPeriodoDeFechamento(dono.fechamento_dia, hoje) };
       const fechado = ultimoPeriodoFechado(dono.fechamento_dia, hoje);
       const ontem = somarDias(hoje, -1);
@@ -9396,12 +10699,13 @@ A mensagem é lida pelo próprio funcionário, no celular:
 
       if (method === 'POST') {
         const { tipo, userId, data, dataFim, observacao, arquivo } = req.body || {};
-        if (!TIPOS_DE_ABONO[tipo]) return res.status(400).json({ error: 'Tipo inválido.' });
+        const tipoDoLancamento = tipoParaNovoAbono(tipo);
+        if (!tipoDoLancamento) return res.status(400).json({ error: 'Tipo inválido.' });
         if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '')) return res.status(400).json({ error: 'Informe a data.' });
         const ate = /^\d{4}-\d{2}-\d{2}$/.test(dataFim || '') && dataFim !== data ? dataFim : null;
         if (ate && ate < data) return res.status(400).json({ error: 'A data final é antes da inicial.' });
         let alvo = { id: null, name: null };
-        if (tipo !== 'feriado') {
+        if (tipoDoLancamento !== 'feriado') {
           if (!userId) return res.status(400).json({ error: 'Escolha o funcionário.' });
           const { rows: u } = await pool.query('SELECT id, name, store FROM users WHERE id = $1', [userId]);
           if (u.length === 0 || !mesmaLoja(u[0].store, store)) {
@@ -9412,12 +10716,19 @@ A mensagem é lida pelo próprio funcionário, no celular:
         // Foto/PDF do atestado: o mesmo upload das selfies do ponto.
         let arquivoUrl = null;
         if (arquivo && String(arquivo).startsWith('data:')) {
+          // O upload publica o arquivo e tira a extensão do MIME do próprio texto:
+          // com "data:text/html" (ou svg) dava para hospedar página no bucket.
+          // Só foto (o que o seletor da tela oferece: image/*, menos SVG, que carrega
+          // script) e PDF de atestado.
+          if (!/^data:(image\/(?!svg)[a-z0-9.+-]+|application\/pdf);base64,/i.test(String(arquivo).slice(0, 80))) {
+            return res.status(400).json({ error: 'O anexo precisa ser uma foto ou um PDF.' });
+          }
           arquivoUrl = await uploadImage(arquivo, `atestados/${store}`).catch(() => null);
         }
         const { rows } = await pool.query(
           `INSERT INTO ponto_abonos (store, user_id, user_name, tipo, data, data_fim, observacao, arquivo_url, criado_por)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-          [store, alvo.id, alvo.name, tipo, data, ate, observacao || null, arquivoUrl, authPonto.email || 'Gestor']
+          [store, alvo.id, alvo.name, tipoDoLancamento, data, ate, observacao || null, arquivoUrl, authPonto.email || 'Gestor']
         );
         return res.status(200).json({ success: true, id: rows[0].id });
       }
@@ -9487,7 +10798,10 @@ A mensagem é lida pelo próprio funcionário, no celular:
 
     if (url.includes('/api/ponto')) {
       if (method === 'POST') {
-        const { store, type, latitude, longitude, accuracy, selfie, address, deviceInfo } = req.body;
+        const { type, latitude, longitude, accuracy, selfie, address, deviceInfo } = req.body;
+        // A loja da batida também é a do token (só o master escolhe): o app manda
+        // a loja no corpo por hábito, mas ela nunca decide onde a batida cai.
+        const store = authPonto.role === 'master' ? req.body.store : authPonto.store;
         // A identidade da batida é a do TOKEN, nunca a do corpo: com
         // userId/userName vindos do cliente, qualquer funcionário batia ponto
         // em nome de outro (o espelho vai para a contabilidade). Ajuste em nome
@@ -9512,7 +10826,7 @@ A mensagem é lida pelo próprio funcionário, no celular:
         if (recente.length > 0) return res.status(409).json({ error: 'Seu ponto acabou de ser registrado.' });
         // O tipo é o da sequência (como no tablet), não o do botão: o botão
         // deixava duas entradas seguidas. `type` do corpo é só a dica da tela.
-        const { tipo } = await proximaBatidaDoFuncionario(userId, await fusoDaLoja(store));
+        const { tipo } = await proximaBatidaDoFuncionario(userId, await fusoDaLojaPorNome(store));
         if (type && type !== tipo) console.log(`[ponto] ${userName}: a tela pediu ${type}, a sequência manda ${tipo}.`);
         return registrarBatidaDePonto(res, { userId, userName, store, type: tipo, latitude, longitude, accuracy, selfie, address, deviceInfo });
       }
@@ -9669,12 +10983,20 @@ A mensagem é lida pelo próprio funcionário, no celular:
           ...estado,
           ...(estado.conectado && conexao.ultimaFalhaEm ? { ultimaFalhaEm: conexao.ultimaFalhaEm, ultimaFalha: conexao.ultimaFalha || null, ultimaFalhaPara: conexao.ultimaFalhaPara || null } : {}),
           destinos: lerDestinos(dono.wa_destinos),
+          avisoDeTarefa: await avisoDeTarefaLigado(dono.id),
           centralCobre: centralCobreLojas(),
           podeMexer,
         });
       }
 
       if (!podeMexer) return res.status(403).json({ error: 'Só o dono da loja muda o WhatsApp da loja.' });
+
+      if (url.includes('/api/whatsapp-loja/aviso-de-tarefa') && method === 'PUT') {
+        const ligado = req.body?.ligado !== false;
+        await garantirColunaDoAvisoDeTarefa();
+        await pool.query('UPDATE users SET wa_aviso_atribuicao = $1 WHERE id = $2', [ligado, dono.id]);
+        return res.status(200).json({ ok: true, ligado });
+      }
 
       if (url.includes('/api/whatsapp-loja/destinos') && method === 'PUT') {
         const entrada = Array.isArray(req.body?.destinos) ? req.body.destinos : [];
@@ -9875,6 +11197,12 @@ A mensagem é lida pelo próprio funcionário, no celular:
     if (url.includes('/api/whatsapp/testar') && method === 'POST') {
       const autorTeste = await autenticarComLojaAtual(req);
       if (!autorTeste) return res.status(401).json({ error: 'Token inválido ou ausente.' });
+      // O teste manda mensagem para o número do corpo pelo WhatsApp da empresa.
+      // Funcionário não configura notificações, e com um token qualquer a rota
+      // virava disparador para terceiros (foi assim que o número já foi banido).
+      if (!['admin', 'gestor', 'master'].includes(autorTeste.role)) {
+        return res.status(403).json({ error: 'Somente o administrador ou gestor pode testar as notificações.' });
+      }
 
       const { rows } = await pool.query(
         'SELECT name, phone, whatsapp_phone, whatsapp_active, store FROM users WHERE id = $1',
@@ -10523,6 +11851,9 @@ SEMPRE responda em JSON puro com este formato:
       }
       return res.status(400).json({ error: 'Este registro já existe no sistema. Verifique os dados e tente novamente.' });
     }
-    return res.status(500).json({ message: err.message });
+    // O detalhe vai para o log, não para a resposta: err.message de uma falha do
+    // Postgres traz nome de tabela, coluna e trecho da consulta.
+    console.error('[api] erro não tratado:', err);
+    return res.status(500).json({ message: 'Erro interno do servidor. Tente novamente em instantes.' });
   }
 }

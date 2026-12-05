@@ -246,7 +246,7 @@ async function main() {
 
     console.log("\nB. Ponto da loja (tablet), sem login");
     await p.getByText("Ponto da Loja", { exact: true }).click();
-    await p.locator('input[maxlength="80"]').fill("Tablet de teste");
+    await p.locator('input[maxlength="80"]').first().fill("Tablet de teste"); // o 2º é o nome da maquininha
     await Promise.all([
       p.waitForURL(/\/ponto-loja/, { timeout: 30000 }),
       p.getByRole("button", { name: "Usar este aparelho como ponto da loja" }).click(),
@@ -304,7 +304,9 @@ async function main() {
       return typeof d === "string" ? JSON.parse(d) : d;
     };
     confere("o quiosque baixa só os rostos desta loja", rostos.status === 200 && rostos.dados.funcionarios.length === 2);
-    const repetida = await api("/api/quiosque/bater", { token: tokenDoQuiosque, metodo: "POST", corpo: { userId: id("ana"), descritor: descritor("ana") } });
+    // Leitura de verdade nunca sai idêntica ao cadastro (o idêntico é recusado como
+    // fraude antes de tudo): uma leve diferença, ainda dentro do limiar.
+    const repetida = await api("/api/quiosque/bater", { token: tokenDoQuiosque, metodo: "POST", corpo: { userId: id("ana"), descritor: descritor("ana").map((v, i) => (i === 0 ? v + 0.05 : v)) } });
     confere("mesma pessoa de novo em menos de 1 min não duplica (409)", repetida.status === 409, repetida.dados?.error);
     const trocado = await api("/api/quiosque/bater", { token: tokenDoQuiosque, metodo: "POST", corpo: { userId: id("ana"), descritor: descritor("bruno") } });
     confere("rosto do Bruno em nome da Ana é recusado pelo servidor (403)", trocado.status === 403, trocado.dados?.error);

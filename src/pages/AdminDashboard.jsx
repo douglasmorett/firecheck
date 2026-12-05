@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, ClipboardList, ShieldAlert, Users, Activity, Trophy, TrendingUp, Clock, CheckCircle, AlertCircle, Bell, Flame, Edit2, Trash2, CalendarClock, UserPlus, Mail, Lock, LogOut, Smartphone, X, Camera, Video, Monitor, Info, Save, ArrowRight, ShieldCheck, Calendar, Target, FileDown, LifeBuoy, Menu, UserCheck, Bot, Car, ShoppingCart, Package, Mic, Send, Sparkles, Settings, Eye, ArrowDownAZ, Play, PlayCircle, Loader2, AlertTriangle } from 'lucide-react';
+import PrimeirosPassos from '../components/PrimeirosPassos';
+import AlterarSenha from '../components/AlterarSenha';
+import { BarraLuz, Velocimetro, Selo, iniciais } from '../components/painel/Painel';
+import ConversaoDoSite from '../components/painel/ConversaoDoSite';
+import { Plus, ArrowUpRight, MessageCircle, ClipboardList, ShieldAlert, Users, Activity, Trophy, TrendingUp, Clock, CheckCircle, AlertCircle, Bell, Flame, Edit2, Trash2, CalendarClock, UserPlus, Mail, Lock, LogOut, Smartphone, X, Camera, Video, Monitor, Info, Save, ArrowRight, ShieldCheck, Calendar, Target, FileDown, LifeBuoy, Menu, UserCheck, Bot, Car, ShoppingCart, Package, Mic, Send, Sparkles, Settings, Eye, ArrowDownAZ, Play, PlayCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Capacitor } from '@capacitor/core';
 import API_URL from '../api';
 import { vendeNoApp } from '../vendaNoApp';
-import PWAInstall from '../components/PWAInstall';
 import BarraDeAcessoRemoto from '../components/BarraDeAcessoRemoto';
 import PontoModule from '../components/ponto/PontoModule';
 import WhatsappDaLoja from '../components/WhatsappDaLoja';
@@ -42,7 +45,7 @@ const STATS = {
 const AUDITORIAS = [];
 const CHECKLISTS_MOCK = []; // Placeholder para quando não houver conexão
 
-const RECURRENCE_LABEL = { daily: '📅 Diário', weekly: '📅 Semanal', monthly: '📅 Mensal', quarterly: '📅 Trimestral', semiannual: '📅 Semestral', '': '—' };
+const RECURRENCE_LABEL = { daily: 'Diário', weekly: 'Semanal', monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', '': '—' };
 
 const ALERTAS_IA = [];
 
@@ -145,14 +148,14 @@ const linkComDados = (link, perfil) =>
   `${link}?email=${encodeURIComponent(perfil?.email || '')}&name=${encodeURIComponent(perfil?.name || '')}`;
 
 const PERMISSION_LABELS = {
-  perm_checklists: '📋 Criar e editar checklists',
-  perm_equipe: '👥 Gerenciar equipe',
-  perm_ponto: '⏰ Controle de ponto',
-  perm_alertas: '🤖 Alertas da IA',
-  perm_ranking: '🏆 Ranking',
-  perm_compras: '🛒 Compras e estoque',
-  perm_frota: '🚗 Frota e veículos',
-  perm_notificacoes: '🔔 Notificações',
+  perm_checklists: 'Criar e editar checklists',
+  perm_equipe: 'Gerenciar equipe',
+  perm_ponto: 'Controle de ponto',
+  perm_alertas: 'Alertas da IA',
+  perm_ranking: 'Ranking',
+  perm_compras: 'Compras e estoque',
+  perm_frota: 'Frota e veículos',
+  perm_notificacoes: 'Notificações',
 };
 
 // O que aparece na tela simples do funcionário (Douglas, 22/10/2026: "no
@@ -161,12 +164,12 @@ const PERMISSION_LABELS = {
 // a entrada e saída de estoque, que o gestor libera. O servidor guarda as mesmas
 // chaves (permissoesDoFuncionario) e confere o estoque em podeMovimentarEstoque.
 const TELA_DO_FUNCIONARIO = [
-  { chave: 'tela_ponto', rotulo: '⏰ Bater ponto', ajuda: 'O card "Meu ponto" (só aparece se a loja tem o ponto).' },
-  { chave: 'tela_checklists', rotulo: '📋 Checklists', ajuda: 'Os checklists atribuídos a ele.' },
-  { chave: 'tela_compras', rotulo: '🛒 Conferência de estoque', ajuda: 'As listas de compras para contar o que tem na loja.' },
-  { chave: 'perm_estoque', rotulo: '📦 Entrada e saída de estoque', ajuda: 'Lança a mercadoria que chegou e o que saiu, numa tela simples, sem o painel do gestor.', padrao: false },
-  { chave: 'tela_ocorrencia', rotulo: '⚠️ Registrar ocorrência', ajuda: 'O botão para avisar o que fugiu da rotina.' },
-  { chave: 'tela_descarte', rotulo: '🗑️ Registrar descarte', ajuda: 'O botão para lançar perda e descarte.' },
+  { chave: 'tela_ponto', rotulo: 'Bater ponto', ajuda: 'O card "Meu ponto" (só aparece se a loja tem o ponto).' },
+  { chave: 'tela_checklists', rotulo: 'Checklists', ajuda: 'Os checklists atribuídos a ele.' },
+  { chave: 'tela_compras', rotulo: 'Conferência de estoque', ajuda: 'As listas de compras para contar o que tem na loja.' },
+  { chave: 'perm_estoque', rotulo: 'Entrada e saída de estoque', ajuda: 'Lança a mercadoria que chegou e o que saiu, numa tela simples, sem o painel do gestor.', padrao: false },
+  { chave: 'tela_ocorrencia', rotulo: 'Registrar ocorrência', ajuda: 'O botão para avisar o que fugiu da rotina.' },
+  { chave: 'tela_descarte', rotulo: 'Registrar descarte', ajuda: 'O botão para lançar perda e descarte.' },
 ];
 
 const telaDoFuncionario = (perms) => Object.fromEntries(
@@ -185,8 +188,8 @@ function TelaDoFuncionario({ perms, onChange }) {
   const atual = telaDoFuncionario(perms);
   return (
     <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: 'rgba(8, 145, 178, 0.05)', border: '1px solid rgba(8, 145, 178, 0.2)', borderRadius: '12px' }}>
-      <label className="input-label" style={{ display: 'block', color: '#0891b2', marginBottom: '4px', fontWeight: 'bold' }}>
-        👀 O que aparece na tela deste funcionário
+      <label className="input-label" style={{ display: 'block', color: 'var(--info)', marginBottom: '4px', fontWeight: 'bold' }}>
+        O que aparece na tela deste funcionário
       </label>
       <p style={{ margin: '0 0 12px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
         Desmarque o que ele não usa: a tela fica mais simples e direta.
@@ -218,20 +221,22 @@ const TAB_PERMISSION_MAP = {
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+// Selo de status sem emoji (visual de 21/11/2026): ponto colorido + texto.
 const StatusBadge = ({ status }) => {
   const map = {
-    aprovado:  { label: '✅ Aprovado pela IA',   bg: 'rgba(0,200,83,0.15)',   color: 'var(--success)' },
-    reprovado: { label: '❌ Reprovado pela IA',  bg: 'rgba(255,23,68,0.15)',  color: 'var(--error)'   },
-    pendente:  { label: '⏳ Aguardando',         bg: 'rgba(255,160,0,0.15)', color: '#FFA000'         },
+    aprovado:  { label: 'Aprovado pela IA', color: 'var(--ok)' },
+    reprovado: { label: 'Reprovado pela IA', color: 'var(--bad)' },
+    pendente:  { label: 'Aguardando a IA', color: '#D97706' },
     // Checklist sem nenhuma foto: a IA não tem o que analisar. É operação normal,
     // não falha — por isso um rótulo neutro, e não um alerta.
-    ignorado:  { label: '📋 Sem fotos para auditar', bg: 'rgba(120,130,145,0.15)', color: 'var(--text-muted)' },
-    falha:     { label: '🤖 Falha na IA',        bg: 'rgba(255,23,68,0.25)',  color: 'var(--error)'   },
+    ignorado:  { label: 'Sem foto para a IA', color: 'var(--text-muted)' },
+    falha:     { label: 'Falha na IA', color: 'var(--bad)' },
   };
   const s = map[status] || map.pendente;
   return (
-    <span style={{ padding: '4px 10px', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 'bold',
-      backgroundColor: s.bg, color: s.color }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', padding: '4px 11px 4px 9px', borderRadius: '999px', fontSize: '0.76rem', fontWeight: 600,
+      color: s.color, backgroundColor: 'var(--bg-card)', boxShadow: '0 0 0 1px var(--border-color)' }}>
+      <i style={{ width: 6, height: 6, borderRadius: '50%', background: s.color }} />
       {s.label}
     </span>
   );
@@ -247,22 +252,81 @@ const textoDaBaixa = (s) => {
   return `Verificado por ${s?.resolved_by_nome || s?.resolved_by || 'gestor'}${hora}`;
 };
 
-const BarPct = ({ pct, color }) => (
-  <div style={{ height: '6px', backgroundColor: '#1A1C23', borderRadius: '100px', overflow: 'hidden', width: '100%' }}>
-    <div style={{ width: `${pct}%`, height: '100%', backgroundColor: color || 'var(--primary)', transition: 'width 0.5s ease' }} />
-  </div>
-);
+const BarPct = ({ pct, color }) => <BarraLuz pct={pct} cor={color || 'var(--primary)'} />;
+
+// Status de um checklist enviado, pela régua da IA (usado na lista e nos números
+// do Dashboard). _meta e global_error são metadados do processamento, não pareceres
+// sobre tarefas: contá-los fazia uma submissão nunca analisada virar "aprovada".
+const statusDaSubmissao = (s) => {
+  const feedbacks = Object.entries(s?.feedback_info || {})
+    .filter(([k]) => !k.startsWith('_') && k !== 'global_error')
+    .map(([, v]) => v);
+  const hasWarnings = feedbacks.some(f => f?.status === 'warning' || f?.status === 'error');
+  const tarefasComFoto = (s?.tasks || []).filter(t => t.photo && !t.forceOverride);
+  if (s?.feedback_info?.global_error || s?.feedback_info?._meta?.status === 'revisao_manual') return 'falha';
+  if (!tarefasComFoto.length) return 'ignorado';
+  if (hasWarnings) return 'reprovado';
+  // Só é aprovado quando TODAS as fotos foram analisadas. Antes, uma análise
+  // parcial (1 de 8 fotos) já virava aprovação.
+  // "Não conferido" na hora da foto ainda vai passar pela auditoria de fundo:
+  // não conta como analisado, senão o envio já aparecia "aprovado" sem a IA ter visto.
+  const analisados = feedbacks.filter(f => f?.resultado !== 'nao_conferido');
+  return analisados.length >= tarefasComFoto.length ? 'aprovado' : 'pendente';
+};
+const tarefaReprovada = (s, t) => ['warning', 'error'].includes(s?.feedback_info?.[t.id]?.status);
+
+// O veredito de UMA foto tem três estados. A tela só conhecia dois, e tudo que
+// não era "aprovado" aparecia como "Reprovado pela IA" — inclusive a foto que a
+// IA nem conseguiu conferir (sem sinal, foto escura), acusando quem não errou.
+const vereditoReprovou = (f) => f?.status === 'warning' || f?.status === 'error';
+const rotuloDoVeredito = (f) =>
+  f?.status === 'success' ? 'Aprovado pela IA' : vereditoReprovou(f) ? 'Reprovado pela IA' : 'Não conferido pela IA';
+// A lista de envios chega sem as imagens ("[imagem]", para ficar leve).
+const temImagem = (src) => typeof src === 'string' && src.length > 0 && src !== '[imagem]';
+
+// Foto de uma tarefa, buscada no detalhe do envio (o cartão "O que a IA viu").
+function FotoDaTarefa({ submissaoId, tarefaId, alt }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    setUrl(null);
+    fetch(`${API_URL}/api/submissions?id=${submissaoId}`, { headers: getAuthHeaders() })
+      .then(r => (r.ok ? r.json() : null))
+      .then(s => { const t = s?.tasks?.find(x => x.id === tarefaId); if (vivo && temImagem(t?.photo)) setUrl(t.photo); })
+      .catch(() => {});
+    return () => { vivo = false; };
+  }, [submissaoId, tarefaId]);
+  return url ? <img src={url} alt={alt} /> : null;
+}
+const ehHojeEmSP = (data) => {
+  const dia = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  return data && dia(data) === dia(Date.now());
+};
+// Nome legível do plano (o banco guarda o código: combo_anual, checklists10_mensal...).
+const nomeDoPlano = (plano = '') => {
+  const p = String(plano || '').toLowerCase();
+  const ciclo = p.endsWith('anual') ? ' · anual' : p.endsWith('mensal') ? ' · mensal' : '';
+  if (p.startsWith('checklists10')) return 'Até 10 pessoas' + ciclo;
+  if (p.startsWith('checklists')) return 'Até 30 pessoas' + ciclo;
+  if (p.startsWith('combo')) return 'Checklist + Ponto' + ciclo;
+  if (p.startsWith('ponto')) return 'Ponto' + ciclo;
+  return p ? p.charAt(0).toUpperCase() + p.slice(1).replace(/_/g, ' ') : 'Starter';
+};
+const saudacao = () => {
+  const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }));
+  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+};
 
 const getUserStatus = (user) => {
-  if (user.status === 'blocked') return { text: '🔴 Conta Bloqueada', color: 'var(--error)' };
-  if (user.status === 'pending') return { text: '🟡 Pagamento Pendente', color: 'var(--warning)' };
+  if (user.status === 'blocked') return { text: 'Conta Bloqueada', color: 'var(--error)' };
+  if (user.status === 'pending') return { text: 'Pagamento Pendente', color: 'var(--warning)' };
   
   if (user.status === 'active') {
      if (user.expiration_date) {
         const expDate = new Date(user.expiration_date);
         const now = new Date();
         const diffDays = Math.ceil((expDate - now) / (1000 * 60 * 60 * 24));
-        if (diffDays <= 0) return { text: '🔴 Plano Expirado (Pendente)', color: 'var(--warning)' };
+        if (diffDays <= 0) return { text: 'Plano Expirado (Pendente)', color: 'var(--warning)' };
         return { text: `🟢 Plano Ativo (${diffDays} dias rest. no ciclo)`, color: 'var(--success)' };
      } else {
         return { text: `🟢 Plano Ativo (Pago)`, color: 'var(--success)' };
@@ -271,14 +335,16 @@ const getUserStatus = (user) => {
   
   // Trial — respeita a extensão concedida no painel (trial_ends_at).
   const diasRestantes = diasRestantesDeTeste(user);
-  if (diasRestantes === null) return { text: '⏳ Teste Ativo', color: '#FFA000' };
-  if (diasRestantes < 0) return { text: '🔴 Trial Expirado (Bloqueado)', color: 'var(--error)' };
-  if (diasRestantes === 0) return { text: '⏳ Último dia de Teste', color: '#FFA000' };
+  if (diasRestantes === null) return { text: 'Teste Ativo', color: '#FFA000' };
+  if (diasRestantes < 0) return { text: 'Trial Expirado (Bloqueado)', color: 'var(--error)' };
+  if (diasRestantes === 0) return { text: 'Último dia de Teste', color: '#FFA000' };
   return { text: `⏳ Teste Ativo (${diasRestantes} dias restantes)`, color: '#FFA000' };
 };
 
 const isBlocked = (user) => {
   if (user.status === 'blocked' || user.status === 'pending') return true;
+  // Plano vencido não é pagante: o servidor já recusa o acesso (contaEmDia).
+  if (user.status === 'active' && user.expiration_date && new Date(user.expiration_date) < new Date()) return true;
   if (user.status === 'trial') {
     const dias = diasRestantesDeTeste(user);
     return dias !== null && dias < 0;
@@ -301,7 +367,8 @@ export default function AdminDashboard() {
     }
     const isMaster = user && (user.role === 'master' || user.email?.toLowerCase() === 'douglas@firecheck.com' || user.email?.toLowerCase() === 'contatohakim@gmail.com');
     if (isMaster) {
-      return ['equipe'].includes(saved) ? saved : 'equipe';
+      // F5 volta para a aba em que o Master estava (Site Principal e Códigos também).
+      return ['equipe', 'quiz', 'codigos'].includes(saved) ? saved : 'equipe';
     }
     const isCameraAllowed = user?.email?.toLowerCase() === 'dugaburguer@gmail.com';
     const allowedTabs = isCameraAllowed 
@@ -334,6 +401,8 @@ export default function AdminDashboard() {
   }, [checklists, checklistSortAlphabetical]);
 
   const [team, setTeam] = useState([]);
+  // Gestão de Clientes (master): clicar num contador filtra a lista; clicar de novo limpa.
+  const [filtroContas, setFiltroContas] = useState(null); // null | 'trial' | 'bloqueadas' | 'pagantes'
   // Alternador mensal/anual da vitrine de planos do Ponto (aba Ponto do admin).
   const [dashBillingCycle, setDashBillingCycle] = useState('mensal');
   const [showUserModal, setShowUserModal] = useState(false);
@@ -362,6 +431,11 @@ export default function AdminDashboard() {
   const [userProfile, setUserProfile] = useState(null);
   const [stats, setStats] = useState(STATS);
   const [submissions, setSubmissions] = useState([]);
+  // Filtro da lista vindo dos atalhos do Dashboard ("1 reprovado", "20 aprovados"...)
+  const [filtroStatus, setFiltroStatus] = useState(null);
+  // Aba Checklists: filtro em pílulas (o que falta hoje aparece primeiro)
+  const [filtroChecklists, setFiltroChecklists] = useState('pendentes');
+  const listaDaAuditoriaRef = useRef(null);
   const submissionsRef = useRef(submissions);
   submissionsRef.current = submissions;
   const [cameras, setCameras] = useState([]);
@@ -400,7 +474,6 @@ export default function AdminDashboard() {
   const [videoPlays, setVideoPlays] = useState(0);
   const [editingPlan, setEditingPlan] = useState(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [bannerWebAppDismissed, setBannerWebAppDismissed] = useState(() => localStorage.getItem('firecheck_webapp_banner_dismissed') === 'true');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [quizStats, setQuizStats] = useState([]);
   const [quizOnline, setQuizOnline] = useState(0);
@@ -421,6 +494,8 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     const tourDismissed = localStorage.getItem('firecheck_tour_dismissed');
+    // O master administra clientes: o convite do tour de loja não faz sentido para ele.
+    if (lerUsuario()?.role === 'master') return;
     // Quando a central de tutoriais em vídeo vai abrir sozinha, ela é a boas-vindas:
     // o convite do tour antigo não abre junto nem na próxima visita (o tour
     // continua no botão "Tour do Sistema" do menu).
@@ -441,7 +516,7 @@ export default function AdminDashboard() {
   const TUTORIAL_TOPICS = {
     checklists: {
       id: 'checklists',
-      title: '📝 Como Criar um Checklist com IA (Bill)',
+      title: 'Como Criar um Checklist com IA (Bill)',
       subtitle: 'Aprenda a criar rotinas automatizadas por voz ou texto em segundos.',
       categoryIcon: <ClipboardList size={22} color="#FF8800" />,
       steps: [
@@ -474,7 +549,7 @@ export default function AdminDashboard() {
 
     frota: {
       id: 'frota',
-      title: '🚚 Como Cadastrar e Vistoriar Minha Frota',
+      title: 'Como Cadastrar e Vistoriar Minha Frota',
       subtitle: 'Controle saída de veículos, pneus, lataria e nível de combustível.',
       categoryIcon: <Car size={22} color="#60A5FA" />,
       steps: [
@@ -501,7 +576,7 @@ export default function AdminDashboard() {
 
     compras: {
       id: 'compras',
-      title: '🛒 Como Fazer Lista de Compras e Estoque',
+      title: 'Como Fazer Lista de Compras e Estoque',
       subtitle: 'Evite falta de insumos com reposição automatizada.',
       categoryIcon: <ShoppingCart size={22} color="#EC4899" />,
       steps: [
@@ -528,7 +603,7 @@ export default function AdminDashboard() {
 
     equipe: {
       id: 'equipe',
-      title: '👥 Como Cadastrar Minha Equipe e Gerentes',
+      title: 'Como Cadastrar Minha Equipe e Gerentes',
       subtitle: 'Adicione colaboradores, defina níveis de acesso e filiais.',
       categoryIcon: <Users size={22} color="#A855F7" />,
       steps: [
@@ -555,7 +630,7 @@ export default function AdminDashboard() {
 
     ponto: {
       id: 'ponto',
-      title: '⏰ Como Funciona o Ponto por Reconhecimento Facial',
+      title: 'Como Funciona o Ponto por Reconhecimento Facial',
       subtitle: 'Registro de entrada e saída com foto e GPS sem fraudes.',
       categoryIcon: <Clock size={22} color="#60A5FA" />,
       steps: [
@@ -582,7 +657,7 @@ export default function AdminDashboard() {
 
     dashboard: {
       id: 'dashboard',
-      title: '📊 Visão Geral do Dashboard & Auditoria com Fotos',
+      title: 'Visão Geral do Dashboard & Auditoria com Fotos',
       subtitle: 'Acompanhe a conformidade geral e fiscalização por visão computacional.',
       categoryIcon: <Activity size={22} color="var(--primary)" />,
       steps: [
@@ -729,6 +804,10 @@ export default function AdminDashboard() {
   const [testeWhats, setTesteWhats] = useState(null);
   // { conectado, motivo } — nulo enquanto não se sabe.
   const [whatsForaDoAr, setWhatsForaDoAr] = useState(null);
+  // Primeiros passos: só desenha depois que WhatsApp, checklists e equipe chegaram (senão pisca).
+  const [whatsChecado, setWhatsChecado] = useState(false);
+  const [dadosCarregados, setDadosCarregados] = useState(false);
+  const [passosOcultos, setPassosOcultos] = useState(() => { try { return localStorage.getItem('firecheck_primeiros_passos_oculto') === '1'; } catch { return false; } });
   const [testandoWhats, setTestandoWhats] = useState(false);
   const [ocorrencias, setOcorrencias] = useState([]);
   const [rankingPeriod, setRankingPeriod] = useState('mes');
@@ -978,6 +1057,14 @@ export default function AdminDashboard() {
     try {
       // Verifica se está rodando como app nativo (Capacitor)
       if (Capacitor.isNativePlatform()) {
+        // Android: este build não tem o Firebase configurado (sem google-services.json).
+        // PushNotifications.register() lança IllegalStateException na thread nativa e o app
+        // inteiro fecha ao abrir — o try/catch do JavaScript não alcança (21/11/2026, 24 falhas
+        // no Play, POCO M6 Pro / Android 15). iPhone usa APNs e não passa por aqui.
+        if (Capacitor.getPlatform() === 'android') {
+          console.log('[Push] Android sem Firebase: registro de notificações ignorado.');
+          return;
+        }
         console.log('[Push] App nativo detectado, solicitando permissão...');
         // Adiciona listener ANTES de register para não perder o evento
         PushNotifications.addListener('registration', async (token) => {
@@ -1689,7 +1776,7 @@ export default function AdminDashboard() {
       </head>
       <body>
         <div class="header">
-          <div class="logo">🔥 FireCheck Pro</div>
+          <div class="logo">FireCheck</div>
           <div style="font-size: 14px; color: #6b7280;">Relatório de Auditoria Digital</div>
         </div>
 
@@ -1732,7 +1819,7 @@ export default function AdminDashboard() {
                   ` : ''}
                   ${feedback ? `
                     <div class="ai-feedback ${feedback.status === 'success' ? 'success' : ''}">
-                      <strong>${feedback.status === 'success' ? '✅ Aprovado pela IA' : '⚠️ Alerta da IA'}:</strong>
+                      <strong>${rotuloDoVeredito(feedback)}:</strong>
                       <p style="margin: 4px 0 0 0;">${feedback.message}</p>
                     </div>
                   ` : ''}
@@ -1814,6 +1901,7 @@ export default function AdminDashboard() {
         const userData = await userRes.json();
         const teamArray = Array.isArray(userData) ? userData : [];
         setTeam(teamArray);
+        setDadosCarregados(true);
         
         setKnownUserIds(prev => {
           if (prev === null) {
@@ -2294,7 +2382,7 @@ export default function AdminDashboard() {
         const res = await fetch(`${API_URL}/api/whatsapp/estado`, { headers: getAuthHeaders() });
         if (!res.ok) return;
         const data = await res.json();
-        if (vivo) setWhatsForaDoAr(data && data.conectado === false && data.lojaSemWhatsapp ? data : null);
+        if (vivo) { setWhatsForaDoAr(data && data.conectado === false && data.lojaSemWhatsapp ? data : null); setWhatsChecado(true); }
       } catch { /* sem resposta, sem faixa */ }
     })();
     return () => { vivo = false; };
@@ -2584,7 +2672,7 @@ export default function AdminDashboard() {
 
         <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '20px' }}>
           Precisa de mais de 50 colaboradores?{' '}
-          <a href="https://wa.me/5522998851680?text=Ol%C3%A1,%20preciso%20de%20um%20plano%20para%20mais%20de%2050%20colaboradores%20no%20FireCheck." target="_blank" rel="noreferrer" style={{ color: 'var(--primary)', fontWeight: 600 }}>
+          <a href="https://wa.me/5522981118514?text=Ol%C3%A1,%20preciso%20de%20um%20plano%20para%20mais%20de%2050%20colaboradores%20no%20FireCheck." target="_blank" rel="noreferrer" style={{ color: 'var(--primary)', fontWeight: 600 }}>
             Fale com um consultor
           </a>
         </p>
@@ -2597,8 +2685,20 @@ export default function AdminDashboard() {
     );
   }
 
+  const TITULO_DA_ABA = { ponto: 'Controle de Ponto', notificacoes: 'Notificações', ranking: 'Ranking da equipe', alertas: 'Alertas da IA', checklists: 'Checklists', vehicles: 'Frota e Veículos', compras: 'Compras e Estoque', bill: 'Assistente Bill', equipe: isMaster ? 'Gestão de Clientes' : 'Equipe', perfil: 'Perfil da Empresa', quiz: 'Site Principal', codigos: 'Códigos de ativação' };
+
+  // "Primeiros passos" (só o dono, até a loja terminar de configurar ou ele esconder).
+  const passosDoDono = [
+    { feito: whatsChecado && !whatsForaDoAr, titulo: 'Conectar o WhatsApp da empresa', texto: 'Para o aviso de checklist reprovado ou atrasado chegar no seu celular.', acao: 'Conectar', onClick: () => setTab('notificacoes') },
+    { feito: checklists.length > 0, titulo: 'Criar o primeiro checklist', texto: 'Fale a rotina e a IA monta as tarefas, com foto obrigatória e horário.', acao: 'Criar checklist', onClick: () => navigate('/admin/creator'), extra: { texto: 'ou mande sua rotina no WhatsApp que a gente monta', href: `https://wa.me/5522981118514?text=${encodeURIComponent('Olá! Uso o FireCheck (' + (userProfile?.email || '') + ') e quero ajuda para montar meus checklists.')}` } },
+    { feito: team.length > 1, titulo: 'Cadastrar a equipe', texto: 'Quem vai fazer os checklists pelo celular.', acao: 'Cadastrar equipe', onClick: () => setTab('equipe') },
+  ];
+  const mostrarPassos = userProfile?.role === 'admin' && !isMaster && !passosOcultos && whatsChecado && dadosCarregados && passosDoDono.some((p) => !p.feito);
+
+  // overflowX 'clip' e não 'hidden': hidden vira contêiner de rolagem e o menu lateral
+  // deixava de ficar fixo (sticky). Fundo transparente para o brilho do body aparecer.
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: 'var(--bg-color)', width: '100vw', overflowX: 'hidden' }}>
+    <div style={{ display: 'flex', minHeight: '100vh', width: '100vw', overflowX: 'clip' }}>
 
       {/* Aviso de que este painel é de OUTRA conta.
           O painel do funcionário já tinha o dele; aqui não havia nada, porque
@@ -2614,21 +2714,21 @@ export default function AdminDashboard() {
       {/* SIDEBAR LATERAL */}
       <aside className={`sidebar ${isSidebarOpen ? 'open' : ''}`} style={{ 
         width: isSidebarCollapsed ? '80px' : '260px', 
-        backgroundColor: 'var(--bg-color)', 
-        borderRight: '1px solid rgba(255,255,255,0.1)', 
+        backgroundColor: 'var(--sidebar-bg)', 
+        borderRight: 'none', 
         display: 'flex', 
         flexDirection: 'column', 
         position: 'sticky', 
         top: 0, 
         height: '100vh', 
         overflowY: 'auto',
-        color: 'var(--text-main)',
+        color: 'var(--sidebar-strong)',
         zIndex: 50,
         transition: 'width 0.3s ease'
       }}>
         {/* LOGO E BOTAO RECOLHER */}
-        <div style={{ padding: isSidebarCollapsed ? '24px 0 16px 0' : '24px 20px 16px 20px', borderBottom: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: isSidebarCollapsed ? 'center' : 'flex-start', gap: '10px', marginBottom: '16px' }}>
+        <div style={{ padding: isSidebarCollapsed ? '16px 0 12px 0' : '16px 20px 12px 20px', borderBottom: '1px solid var(--sidebar-line)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: isSidebarCollapsed ? 'center' : 'flex-start', gap: '10px', marginBottom: '10px' }}>
             <div style={{ backgroundColor: 'var(--primary)', padding: '6px', borderRadius: '6px' }}>
               <Flame size={20} color="white" />
             </div>
@@ -2637,19 +2737,26 @@ export default function AdminDashboard() {
           
           {/* Botão Explícito para Ocultar Menu */}
           <button onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)} style={{ 
-            width: '100%', padding: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', 
-            borderRadius: '6px', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem', 
+            width: '100%', padding: '8px', background: 'var(--sidebar-hover)', border: '1px solid var(--sidebar-line)', 
+            borderRadius: '6px', color: 'var(--sidebar-text)', cursor: 'pointer', fontSize: '0.8rem', 
             display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'all 0.2s', gap: '6px'
           }}
-          onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-card-hover)'}
-          onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-card)'}
+          onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.13)'}
+          onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'var(--sidebar-hover)'}
           >
             {isSidebarCollapsed ? <ArrowRight size={16} /> : "Ocultar Menu"}
           </button>
         </div>
 
         {/* MENU ITENS */}
-        <div style={{ padding: '16px 10px', flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <div style={{ padding: '10px 10px', flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          {/* Tutoriais em vídeo no alto do menu, destacado (Douglas, 21/11): abre a central com
+              todos os vídeos. Só aparece quando há vídeo publicado para quem está logado. */}
+          {!isMaster && (
+            <div style={{ marginBottom: '8px' }}>
+              <BotaoTutoriaisEmVideo usuario={userProfile} recolhido={isSidebarCollapsed} onClick={() => setIsSidebarOpen(false)} />
+            </div>
+          )}
           {(isMaster ? [
             { key: 'equipe',      label: 'Gestão de Clientes', icon: <Users size={18}/> },
             { key: 'quiz',        label: 'Site Principal', icon: <Activity size={18}/> },
@@ -2665,7 +2772,7 @@ export default function AdminDashboard() {
             { key: 'checklists',  label: 'Checklists', icon: <ClipboardList size={18}/> },
             { key: 'vehicles',    label: 'Frota e Veículos', icon: <Car size={18}/> },
             { key: 'compras',     label: 'Compras e Estoque', icon: <ShoppingCart size={18}/> },
-            { key: 'bill',        label: 'Conectar com Bill', icon: <Bot size={18}/> },
+            { key: 'bill',        label: 'Assistente Bill', icon: <Bot size={18}/> },
             { key: 'equipe',      label: 'Equipe', icon: <Users size={18}/> },
             { key: 'perfil',      label: 'Perfil da Empresa', icon: <Settings size={18}/> },
           ].filter(Boolean)).map(t => {
@@ -2679,51 +2786,23 @@ export default function AdminDashboard() {
             return (
               <button key={t.key} onClick={() => { setTab(t.key); setIsSidebarOpen(false); }} title={isSidebarCollapsed ? t.label : ''}
                 style={{ 
-                  display: 'flex', alignItems: 'center', gap: '12px', padding: isSidebarCollapsed ? '12px 0' : '12px 16px', 
+                  display: 'flex', alignItems: 'center', gap: '12px', padding: isSidebarCollapsed ? '9px 0' : '9px 16px', 
                   justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
                   borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: '500', fontSize: '0.95rem', 
                   transition: 'all 0.2s', textAlign: 'left',
                   backgroundColor: isActive ? 'var(--primary)' : 'transparent',
-                  color: isActive ? 'white' : 'var(--text-muted)',
+                  color: isActive ? 'white' : 'var(--sidebar-text)',
                   borderLeft: isActive ? '4px solid var(--primary)' : '4px solid transparent'
                 }}
-                onMouseOver={(e) => !isActive && (e.currentTarget.style.backgroundColor = 'var(--bg-card-hover)')}
+                onMouseOver={(e) => !isActive && (e.currentTarget.style.backgroundColor = 'var(--sidebar-hover)')}
                 onMouseOut={(e) => !isActive && (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
-                <span style={{ color: isActive ? 'white' : 'var(--text-muted)' }}>{t.icon}</span>
+                <span style={{ color: isActive ? 'white' : 'var(--sidebar-text)' }}>{t.icon}</span>
                 {!isSidebarCollapsed && t.label}
               </button>
             );
           })}
 
-          {/* Botão para Acessar a Tela de Execução (Modo Operacional / Fazer Checklists) */}
-          <button 
-            onClick={() => {
-              navigate('/funcionario');
-              setIsSidebarOpen(false);
-            }} 
-            title="Ir para a Tela de Execução (Fazer Checklists com a Equipe)"
-            style={{ 
-              display: 'flex', alignItems: 'center', gap: '12px', padding: isSidebarCollapsed ? '12px 0' : '12px 16px', 
-              justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-              borderRadius: '8px', border: '1px solid rgba(37, 99, 235, 0.4)', cursor: 'pointer', fontWeight: '700', fontSize: '0.9rem', 
-              transition: 'all 0.2s', textAlign: 'left',
-              backgroundColor: 'rgba(37, 99, 235, 0.12)',
-              color: '#3b82f6',
-              marginTop: '10px'
-            }}
-            onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.22)'}
-            onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.12)'}
-          >
-            <span><Play size={18} fill="#3b82f6" color="#3b82f6" /></span>
-            {!isSidebarCollapsed && '📋 Tela de Execução'}
-          </button>
-
-          {/* Tutoriais em vídeo (igual ao FireHub): abre a central com todos os vídeos.
-              Só aparece quando há vídeo publicado para quem está logado. */}
-          {!isMaster && (
-            <BotaoTutoriaisEmVideo usuario={userProfile} recolhido={isSidebarCollapsed} onClick={() => setIsSidebarOpen(false)} />
-          )}
 
           {/* Botão para Acessar a Central de Tutoriais */}
           <button 
@@ -2735,32 +2814,50 @@ export default function AdminDashboard() {
             style={{ 
               display: 'flex', alignItems: 'center', gap: '12px', padding: isSidebarCollapsed ? '12px 0' : '12px 16px', 
               justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
-              borderRadius: '8px', border: '1px solid rgba(255, 77, 0, 0.4)', cursor: 'pointer', fontWeight: '600', fontSize: '0.9rem', 
+              borderRadius: '8px', border: '1px solid var(--sidebar-line)', cursor: 'pointer', fontWeight: '600', fontSize: '0.9rem', 
               transition: 'all 0.2s', textAlign: 'left',
-              backgroundColor: 'rgba(255, 77, 0, 0.1)',
-              color: 'var(--primary)',
+              backgroundColor: 'transparent',
+              color: 'var(--sidebar-text)',
               marginTop: '8px'
             }}
-            onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 77, 0, 0.2)'}
-            onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'rgba(255, 77, 0, 0.1)'}
+            onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--sidebar-hover)'}
+            onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
           >
-            <span><Sparkles size={18} color="var(--primary)" /></span>
-            {!isSidebarCollapsed && '🎓 Tour do Sistema'}
+            <span><Sparkles size={18} color="currentColor" /></span>
+            {!isSidebarCollapsed && 'Tour do Sistema'}
           </button>
+
+          {/* Suporte no WhatsApp do FireHub (Douglas, 21/11): dono e gestor chamam a equipe direto. */}
+          {!isMaster && !isFuncionario && (
+            <a
+              href={`https://wa.me/5522981118514?text=${encodeURIComponent(`Olá! Sou cliente do FireCheck (${userProfile?.store_name || userProfile?.store || ''} · ${userProfile?.email || ''}) e preciso de ajuda.`)}`}
+              target="_blank" rel="noopener noreferrer" title="Suporte no WhatsApp"
+              onClick={() => setIsSidebarOpen(false)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '12px', padding: isSidebarCollapsed ? '12px 0' : '12px 16px',
+                justifyContent: isSidebarCollapsed ? 'center' : 'flex-start',
+                borderRadius: '8px', border: '1px solid rgba(37,211,102,.45)', fontWeight: '600', fontSize: '0.9rem',
+                color: '#4ade80', textDecoration: 'none', marginTop: '8px'
+              }}
+            >
+              <span><MessageCircle size={18} color="currentColor" /></span>
+              {!isSidebarCollapsed && 'Suporte no WhatsApp'}
+            </a>
+          )}
         </div>
 
         {/* FOOTER DA SIDEBAR */}
-        <div style={{ padding: isSidebarCollapsed ? '20px 0' : '20px', borderTop: '1px solid var(--border-color)', backgroundColor: 'var(--bg-card-hover)' }}>
+        <div style={{ padding: isSidebarCollapsed ? '20px 0' : '20px', borderTop: '1px solid var(--sidebar-line)', backgroundColor: 'rgba(0,0,0,0.22)' }}>
            {!isSidebarCollapsed && (
-             <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: '12px' }}>
-                👤 {userProfile?.name}<br/>
-                🏬 {userProfile?.store_name || userProfile?.store || 'Sistema Central'}
+             <p style={{ color: 'var(--sidebar-text)', fontSize: '0.8rem', marginBottom: '12px' }}>
+                <strong style={{ color: 'var(--sidebar-strong)' }}>{userProfile?.name}</strong><br/>
+                {userProfile?.store_name || userProfile?.store || 'Sistema Central'}
              </p>
            )}
            <button onClick={handleLogout} title="Sair do Sistema" style={{ 
                background: 'transparent', 
                border: 'none', 
-               color: '#ef4444', 
+               color: '#f87171', 
                cursor: 'pointer', 
                fontSize: '0.9rem', 
                fontWeight: '600',
@@ -2785,41 +2882,21 @@ export default function AdminDashboard() {
 
         {/* Loja sem o WhatsApp dela: o convite para conectar (na própria aba
             Notificações o cartão do WhatsApp da loja já diz isso). */}
-        {whatsForaDoAr?.lojaSemWhatsapp && tab !== 'notificacoes' && (
-          <div style={{
-            backgroundColor: 'rgba(37, 211, 102, 0.08)',
-            border: '1px solid #25D366',
-            borderRadius: '12px',
-            padding: '16px 20px',
-            marginBottom: '24px',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: '14px',
-          }}>
-            <div style={{ backgroundColor: '#25D366', padding: '8px', borderRadius: '50%', display: 'flex', flexShrink: 0 }}>
-              <Bell size={20} color="#fff" />
+        {whatsForaDoAr?.lojaSemWhatsapp && tab !== 'notificacoes' && !(tab === 'auditoria' && mostrarPassos) && (
+          // Faixa compacta (visual de 21/11/2026): uma linha, botão em pílula à direita.
+          <div className="card" style={{ padding: '14px 16px 14px 18px', marginBottom: '26px', display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+            <span style={{ width: '38px', height: '38px', borderRadius: '12px', background: 'rgb(37 211 102 / 0.12)', color: '#16A34A', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <Bell size={18} />
+            </span>
+            <div style={{ flex: 1, minWidth: '220px' }}>
+              <strong style={{ display: 'block', fontSize: '0.95rem', fontWeight: 600 }}>Conecte o WhatsApp da sua empresa para receber os avisos</strong>
+              <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)', lineHeight: '1.45' }}>{whatsForaDoAr.motivo}</span>
             </div>
-            <div>
-              <strong style={{ display: 'block', fontSize: '1rem', marginBottom: '3px' }}>
-                Conecte o WhatsApp da sua empresa para receber as notificações
-              </strong>
-              <span style={{ fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                {whatsForaDoAr.motivo}
-              </span>
-              {whatsForaDoAr.podeConectar && (
-                <button
-                  type="button"
-                  onClick={() => setTab('notificacoes')}
-                  style={{
-                    marginTop: '10px', padding: '8px 16px', borderRadius: '8px', border: 'none',
-                    backgroundColor: '#25D366', color: '#fff', fontWeight: 'bold', fontSize: '0.85rem',
-                    cursor: 'pointer', display: 'block',
-                  }}
-                >
-                  Conectar o WhatsApp agora
-                </button>
-              )}
-            </div>
+            {whatsForaDoAr.podeConectar && (
+              <button type="button" className="fc-pilula" onClick={() => setTab('notificacoes')}>
+                Conectar agora <i><ArrowUpRight size={15} /></i>
+              </button>
+            )}
           </div>
         )}
 
@@ -2867,140 +2944,72 @@ export default function AdminDashboard() {
           </div>
         )}
         
-        {/* BANNER WEBAPP + WHATSAPP */}
-        {userProfile?.role === 'admin' && !Capacitor.isNativePlatform() && !bannerWebAppDismissed && (
-          <div style={{
-            backgroundColor: 'var(--bg-card)',
-            border: '1px solid var(--border-color)',
-            borderRadius: '12px',
-            padding: '16px 24px',
-            marginBottom: '24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px',
-            position: 'relative'
-          }}>
-            <button 
-              onClick={() => { setBannerWebAppDismissed(true); localStorage.setItem('firecheck_webapp_banner_dismissed', 'true'); }}
-              style={{ position: 'absolute', top: '8px', right: '8px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: '4px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              title="Fechar"
-            >
-              <X size={18} />
-            </button>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
-              <div style={{ backgroundColor: '#25D366', padding: '8px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Smartphone size={24} color="#fff" />
-              </div>
-              <div>
-                <h3 style={{ margin: '0 0 4px 0', fontSize: '1.05rem', color: '#25D366' }}>Instale o WebApp &amp; Configure o Robô do WhatsApp</h3>
-                <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.85rem' }}>Conecte o WhatsApp da empresa, cadastre os números e ative as notificações automáticas na aba "Notificações". Para instalar na tela inicial, clique no menu do navegador (⋮ ou compartilhar) e selecione <strong>"Adicionar à Tela Inicial"</strong>.</p>
-              </div>
-            </div>
-            {/* O texto mandava procurar o menu; o botão leva direto. */}
-            {tab !== 'notificacoes' && (
-              <button
-                type="button"
-                onClick={() => setTab('notificacoes')}
-                style={{
-                  padding: '10px 18px', borderRadius: '8px', border: 'none', marginRight: '24px',
-                  backgroundColor: '#25D366', color: '#fff', fontWeight: 'bold', fontSize: '0.9rem',
-                  cursor: 'pointer', whiteSpace: 'nowrap',
-                }}
-              >
-                Configurar o WhatsApp
-              </button>
+
+        {/* CABEÇALHO (visual de 21/11/2026): sem caixa, título grande; no Dashboard,
+            a saudação já diz quantos checklists esperam o dono. */}
+        <header className="fc-cab">
+          <div>
+            {tab === 'auditoria' && !isMaster && (
+              <span className="fc-olho" style={{ marginBottom: '10px' }}>
+                <i className={`fc-vivo${aiHealth === false ? ' off' : ''}`} />
+                {aiHealth === false ? 'IA fora do ar' : 'IA ao vivo'} · {new Date().toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'America/Sao_Paulo' }).replace(/\./g, '')}
+              </span>
             )}
+            <h1>
+              {tab === 'auditoria' && !isMaster ? (
+                <>
+                  {saudacao()}, {String(userProfile?.name || '').split(' ')[0] || 'tudo bem'}.{' '}
+                  <span>{stats.alertasIA > 0 ? `${stats.alertasIA} checklist${stats.alertasIA > 1 ? 's precisam' : ' precisa'} de você.` : 'Tudo em dia na loja.'}</span>
+                </>
+              ) : (tab !== 'auditoria' && TITULO_DA_ABA[tab] ? TITULO_DA_ABA[tab] : isMaster ? 'Painel de Gestão Master' : isAdmin ? 'Painel do Dono' : isGestor ? 'Painel do Gestor' : 'Painel do Funcionário')}
+            </h1>
+            {tab !== 'auditoria' && !TITULO_DA_ABA[tab] && <p className="fc-sub">Seja bem-vindo(a), {userProfile?.name}</p>}
           </div>
-        )}
 
-        {/* HEADER SUPERIOR */}
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px', flexWrap: 'wrap', gap: '20px', backgroundColor: 'var(--bg-card)', padding: '20px 24px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', justifyContent: 'space-between', flex: 1, minWidth: '100%', flexWrap: 'wrap' }}>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: '600' }}>
-                {isMaster ? 'Painel de Gestão Master' : isAdmin ? 'Painel do Dono' : isGestor ? 'Painel do Gestor' : 'Painel do Funcionário'}
-              </h1>
-              <p style={{ margin: '4px 0 0 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>Seja bem-vindo(a), {userProfile?.name}</p>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              {/* "Tutorial <aba>": o vídeo da aba aberta (src/tutoriais/telas.js). */}
-              {!isMaster && <BotaoTutorial key={tab} tela={`admin:${tab}`} usuario={userProfile} encolhe />}
-              <button
-                onClick={() => navigate('/funcionario')}
-                className="btn animate-scale"
-                style={{
-                  backgroundColor: '#2563eb',
-                  color: '#ffffff',
-                  padding: '10px 18px',
-                  borderRadius: '12px',
-                  fontWeight: 'bold',
-                  fontSize: '0.88rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
-                  border: 'none',
-                  cursor: 'pointer'
-                }}
-              >
-                <Play size={16} fill="white" /> Tela de Execução
-              </button>
-
-              <button className="mobile-menu-btn" style={{ display: 'none', background: 'transparent', border: 'none', padding: '0', cursor: 'pointer', flexDirection: 'column', alignItems: 'center', gap: '2px' }} onClick={() => setIsSidebarOpen(true)}>
-                <div style={{ backgroundColor: 'transparent', padding: '0', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Menu size={20} color="white" />
-                </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 'bold', textTransform: 'uppercase', color: 'var(--text-main)' }}>Menu</span>
-              </button>
-            </div>
-          </div>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-            {/* Indicador de Saúde da IA */}
-            {aiHealth !== null && (
-              <div style={{ padding: '6px 12px', backgroundColor: aiHealth ? 'rgba(0, 200, 83, 0.1)' : 'rgba(255, 23, 68, 0.15)', color: aiHealth ? 'var(--success)' : 'var(--error)', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <div style={{ width: '8px', height: '8px', backgroundColor: aiHealth ? 'var(--success)' : 'var(--error)', borderRadius: '50%', boxShadow: aiHealth ? '0 0 8px var(--success)' : '0 0 8px var(--error)', animation: 'pulse 2s infinite' }}></div>
-                🤖 IA {aiHealth ? 'Online' : 'Offline'}
-              </div>
+          <div className="fc-cab-dir">
+            {aiHealth === false && tab !== 'auditoria' && (
+              <span className="fc-olho" style={{ color: 'var(--bad)' }}><i className="fc-vivo off" />IA fora do ar</span>
             )}
             {isMaster && (
-               <div style={{ display: 'flex', gap: '8px' }}>
-                 <div style={{ padding: '6px 12px', backgroundColor: 'rgba(0, 200, 83, 0.1)', color: 'var(--success)', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                   <div style={{ width: '8px', height: '8px', backgroundColor: 'var(--success)', borderRadius: '50%', boxShadow: '0 0 8px var(--success)', animation: 'pulse 2s infinite' }}></div>
-                   {liveVisitors} pessoas online
-                 </div>
-                 <div style={{ padding: '6px 12px', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                   <Users size={12} /> {todayVisitors} acessos
-                   <span style={{ fontSize: '0.75rem', opacity: 0.7, marginLeft: '4px' }}>({todayMobile} 📱 / {todayDesktop} 💻)</span>
-                 </div>
-                 <div style={{ padding: '6px 12px', backgroundColor: 'rgba(255, 77, 0, 0.1)', color: 'var(--primary)', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                   <Video size={12} /> {videoPlays} plays no vídeo
-                 </div>
-               </div>
+              <>
+                <span className="fc-olho"><i className="fc-vivo" />{liveVisitors} pessoas online</span>
+                <span className="fc-olho"><Users size={12} /> {todayVisitors} acessos <span className="mono" style={{ letterSpacing: 0 }}>({todayMobile} cel / {todayDesktop} pc)</span></span>
+                <span className="fc-olho"><Video size={12} /> {videoPlays} plays no vídeo</span>
+              </>
             )}
-            
-            {/* Filtro de Data */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: '6px', backgroundColor: 'var(--bg-color)', padding: '6px 12px', borderRadius: '8px', border: '1px solid var(--border-color)', width: '100%', maxWidth: '300px' }}>
-              <CalendarClock size={16} color="var(--primary)" />
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                <input type="date" value={dateFilter.start} onChange={(e) => setDateFilter({...dateFilter, start: e.target.value})} style={{ background: 'none', border: 'none', color: 'var(--text-main)', fontSize: '0.75rem', outline: 'none', width: '95px' }} />
+
+            {/* Filtro de Data: só nas abas que usam o período (nas outras era ruído). */}
+            {!['notificacoes', 'equipe', 'perfil', 'bill', 'compras', 'vehicles'].includes(tab) && (
+              <div className="fc-periodo">
+                <CalendarClock size={15} color="var(--primary)" />
+                <input type="date" value={dateFilter.start} onChange={(e) => setDateFilter({...dateFilter, start: e.target.value})} aria-label="Início do período" />
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>até</span>
-                <input type="date" value={dateFilter.end} onChange={(e) => setDateFilter({...dateFilter, end: e.target.value})} style={{ background: 'none', border: 'none', color: 'var(--text-main)', fontSize: '0.75rem', outline: 'none', width: '95px' }} />
+                <input type="date" value={dateFilter.end} onChange={(e) => setDateFilter({...dateFilter, end: e.target.value})} aria-label="Fim do período" />
               </div>
-            </div>
+            )}
+
+            {/* "Tutorial <aba>": o vídeo da aba aberta (src/tutoriais/telas.js). */}
+            {!isMaster && <BotaoTutorial key={tab} tela={`admin:${tab}`} usuario={userProfile} encolhe />}
+            <button onClick={() => navigate('/funcionario')} className="btn btn-secondary animate-scale" style={{ padding: '9px 16px', fontSize: '0.86rem' }}>
+              <Play size={14} /> Tela de Execução
+            </button>
 
             {isMaster ? (
-              <button className="btn" style={{ backgroundColor: '#10b981' }} onClick={() => { setNewUser({ name: '', email: '', password: '', store: '', role: 'admin', plan: 'starter' }); setShowUserModal(true); }}>
-                <UserPlus size={18} /> Nova Conta
+              <button className="fc-pilula" onClick={() => { setNewUser({ name: '', email: '', password: '', store: '', role: 'admin', plan: 'starter' }); setShowUserModal(true); }}>
+                Nova Conta <i><UserPlus size={15} /></i>
               </button>
-            ) : (isAdmin || isGestor) ? (
-              <button className="btn" onClick={() => navigate('/admin/creator')}>
-                <Plus size={18} /> Criar Checklist
+            ) : (isAdmin || isGestor) && tab === 'auditoria' ? (
+              <button className="fc-pilula" onClick={() => navigate('/admin/creator')}>
+                Criar checklist <i><ArrowUpRight size={15} /></i>
               </button>
             ) : null}
+
+            <button className="mobile-menu-btn" style={{ display: 'none', background: 'transparent', border: 'none', padding: '0', cursor: 'pointer', flexDirection: 'column', alignItems: 'center', gap: '2px' }} onClick={() => setIsSidebarOpen(true)}>
+              <div style={{ backgroundColor: 'transparent', padding: '0', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Menu size={20} color="white" />
+              </div>
+              <span style={{ fontSize: '0.75rem', fontWeight: 'bold', textTransform: 'uppercase', color: 'white' }}>Menu</span>
+            </button>
           </div>
         </header>
 
@@ -3008,65 +3017,102 @@ export default function AdminDashboard() {
           "Não mostrar mais nesta tela" (por aba, neste aparelho). */}
       {!isMaster && <BotaoTutorial key={`faixa-${tab}`} tela={`admin:${tab}`} usuario={userProfile} variante="faixa" />}
 
-      {/* Cards de KPIs (Visível apenas nos Dashboards Iniciais) */}
-      {tab === 'auditoria' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '32px' }}>
-          
-          {isMaster ? (
-          <>
-            {/* Master não tem KPIs de dashboard, acessa Gestão de Clientes */}
-          </>
-         ) : (
-          <>
-            <div className="card" style={{ borderTop: '3px solid var(--primary)', padding: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Checklists Hoje</p>
-                  <h2 style={{ fontSize: '1.8rem', fontWeight: '800', margin: '8px 0', lineHeight: 1 }}>{stats.checklistsHoje}</h2>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--success)' }}>✅ {stats.concluidos} concluídos</span>
-                </div>
-                <ClipboardList color="var(--primary)" size={28} />
-              </div>
-            </div>
-
-            <div className="card" style={{ borderTop: '3px solid #3b82f6', padding: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Conformidade Geral</p>
-                  <h2 style={{ fontSize: '1.8rem', fontWeight: '800', margin: '8px 0', lineHeight: 1 }}>{stats.conformidade}%</h2>
-                  <BarPct pct={stats.conformidade} color="#3b82f6" />
-                </div>
-                <TrendingUp color="#3b82f6" size={28} />
-              </div>
-            </div>
-
-            <div className="card" style={{ borderTop: '3px solid var(--error)', padding: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '1px' }}>Alertas IA (Falhas)</p>
-                  <h2 style={{ fontSize: '1.8rem', fontWeight: '800', margin: '8px 0', lineHeight: 1 }}>{stats.alertasIA}</h2>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--error)' }}>⚠️ {stats.alertasIA > 0 ? 'Ação necessária' : 'Nenhum alerta'}</span>
-                </div>
-                <ShieldAlert color="var(--error)" size={28} />
-              </div>
-            </div>
-
-            <div className="card" style={{ borderTop: '3px solid var(--success)', padding: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <h2 style={{ fontSize: '1.8rem', fontWeight: '800', margin: '8px 0', lineHeight: 1 }}>{stats.colaboradores}</h2>
-                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>🏬 {userProfile?.store_name || userProfile?.store || 'Filial Centro'}</span>
-                </div>
-                <Users color="var(--success)" size={28} />
-              </div>
-            </div>
-          </>
-        )}
-        </div>
+      {tab === 'auditoria' && mostrarPassos && (
+        <PrimeirosPassos
+          passos={passosDoDono}
+          onDispensar={() => { setPassosOcultos(true); try { localStorage.setItem('firecheck_primeiros_passos_oculto', '1'); } catch { /* sem armazenamento: some só nesta visita */ } }}
+        />
       )}
 
-      {/* Instalação do App */}
-      <PWAInstall />
+      {/* Topo do Dashboard (visual aprovado em 21/11/2026): velocímetro, números do dia
+          com atalho para onde o assunto está, e a última foto que a IA reprovou. */}
+      {tab === 'auditoria' && !isMaster && (() => {
+        const deHoje = submissions.filter(s => ehHojeEmSP(s.created_at));
+        const conta = { aprovado: 0, reprovado: 0, outros: 0 };
+        deHoje.forEach(s => { const st = statusDaSubmissao(s); if (st === 'aprovado') conta.aprovado++; else if (st === 'reprovado') conta.reprovado++; else conta.outros++; });
+        const ativosHoje = [...new Set(deHoje.map(s => s.employee_name).filter(Boolean))];
+        const ultimaReprovada = submissions.find(s => !s.resolved && statusDaSubmissao(s) === 'reprovado');
+        const tarefaRuim = ultimaReprovada?.tasks?.find(t => tarefaReprovada(ultimaReprovada, t));
+        const motivo = tarefaRuim && (ultimaReprovada.feedback_info?.[tarefaRuim.id]?.message || ultimaReprovada.feedback_info?.[tarefaRuim.id]?.mensagem);
+        const posicao = tarefaRuim ? (ultimaReprovada.tasks.indexOf(tarefaRuim) + 1) : 0;
+        const filtrar = (st) => { setFiltroStatus(st); setTimeout(() => listaDaAuditoriaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); };
+        return (
+          <div className="fc-bento">
+            <section className="card fc-c-velo">
+              <Velocimetro valor={stats.conformidade} dias={stats.ultimos7 || []} legenda="no período" />
+            </section>
+
+            <section className="card fc-kpi fc-c-hoje">
+              <span className="fc-olho-rot">Checklists hoje</span>
+              <strong className="fc-grande">{stats.checklistsHoje}<small>{stats.concluidos} no período</small></strong>
+              {deHoje.length > 0 ? (
+                <>
+                  <div className="fc-pilha">
+                    {conta.aprovado > 0 && <i style={{ flex: conta.aprovado, background: 'var(--ok)' }} />}
+                    {conta.reprovado > 0 && <i style={{ flex: conta.reprovado, background: 'var(--bad)' }} />}
+                    {conta.outros > 0 && <i style={{ flex: conta.outros, background: '#B8B4AC' }} />}
+                  </div>
+                  <div className="fc-leg">
+                    <button style={{ '--c': 'var(--ok)' }} className={filtroStatus === 'aprovado' ? 'on' : ''} onClick={() => filtrar('aprovado')}><b>{conta.aprovado}</b> aprovado{conta.aprovado === 1 ? '' : 's'}</button>
+                    <button style={{ '--c': 'var(--bad)' }} className={filtroStatus === 'reprovado' ? 'on' : ''} onClick={() => filtrar('reprovado')}><b>{conta.reprovado}</b> reprovado{conta.reprovado === 1 ? '' : 's'}</button>
+                    <button style={{ '--c': '#B8B4AC' }} className={filtroStatus === 'outros' ? 'on' : ''} onClick={() => filtrar('outros')}><b>{conta.outros}</b> sem foto ou aguardando</button>
+                  </div>
+                </>
+              ) : (
+                <span className="fc-pouco">Nenhum checklist enviado hoje ainda.</span>
+              )}
+              <button className="fc-ir" onClick={() => filtrar(null)}>Ver checklists de hoje <ArrowUpRight size={14} /></button>
+            </section>
+
+            <section className="card fc-kpi fc-c-mini">
+              <span className="fc-olho-rot">Reprovados</span>
+              <strong className="fc-grande" style={{ color: stats.alertasIA > 0 ? 'var(--bad)' : 'var(--text-main)' }}>{String(stats.alertasIA).padStart(2, '0')}</strong>
+              <span className="fc-pouco">pela IA, sem baixa no período</span>
+              <button className={`fc-ir${stats.alertasIA > 0 ? ' red' : ''}`} onClick={() => setTab('alertas')}>Ver agora <ArrowUpRight size={14} /></button>
+            </section>
+
+            <section className="card fc-kpi fc-c-mini">
+              <span className="fc-olho-rot">Equipe</span>
+              <strong className="fc-grande">{ativosHoje.length}<small style={{ marginLeft: '2px' }}>/{stats.colaboradores}</small></strong>
+              {ativosHoje.length > 0 ? (
+                <div className="fc-gente" title={ativosHoje.join(', ')}>
+                  {ativosHoje.slice(0, 3).map(n => <span key={n} className="on">{iniciais(n)}</span>)}
+                  {ativosHoje.length > 3 && <span>+{ativosHoje.length - 3}</span>}
+                </div>
+              ) : (
+                <span className="fc-pouco">ninguém enviou hoje</span>
+              )}
+              <button className="fc-ir" onClick={() => setTab('equipe')}>Ver equipe <ArrowUpRight size={14} /></button>
+            </section>
+
+            <section className="card fc-c-ia" style={{ padding: 0 }}>
+              {ultimaReprovada ? (
+                <div className="fc-ia">
+                  <div className="fc-ia-foto">
+                    {tarefaRuim && <FotoDaTarefa submissaoId={ultimaReprovada.id} tarefaId={tarefaRuim.id} alt={tarefaRuim.text || 'Foto reprovada'} />}
+                    <div className="fc-varre" />
+                    <span className="fc-tag">foto ao vivo · {new Date(ultimaReprovada.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                  <div className="fc-ia-txt">
+                    <span className="fc-olho-rot"><Eye size={14} /> O que a IA viu · precisa de você</span>
+                    <h3>{tarefaRuim?.text || 'Foto fora do padrão'}</h3>
+                    <p><b>Reprovada.</b> {motivo || 'A IA apontou problema nesta foto.'}</p>
+                    <p>{checklists?.find(c => c.id === ultimaReprovada.checklist_id)?.title || ultimaReprovada.checklist_title || 'Checklist'} · {ultimaReprovada.employee_name}{posicao ? ` · tarefa ${posicao} de ${ultimaReprovada.tasks.length}` : ''}</p>
+                    <button className="fc-pilula" style={{ marginTop: 'auto' }} onClick={() => abrirDetalheSubmissao(ultimaReprovada)}>Conferir agora <i><ArrowUpRight size={15} /></i></button>
+                  </div>
+                </div>
+              ) : (
+                <div className="fc-ia fc-ia-ok" style={{ display: 'flex' }}>
+                  <span className="fc-ok-ico"><CheckCircle size={22} /></span>
+                  <span className="fc-olho-rot"><Eye size={14} /> O que a IA viu</span>
+                  <h3 style={{ fontSize: '16px', fontWeight: 600 }}>Nenhuma foto reprovada esperando você.</h3>
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5 }}>Quando a IA reprovar uma foto, ela aparece aqui com o motivo, para você conferir na hora.</p>
+                </div>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* ── Card de Cota de Checklists (Admin Only) ─────────────────── */}
       {!isMaster && quotaInfo && !quotaInfo.isUnlimited && tab === 'auditoria' && (
@@ -3075,7 +3121,7 @@ export default function AdminDashboard() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Target size={18} color="var(--primary)" />
               <span style={{ fontWeight: '600', fontSize: '0.95rem' }}>Uso do Plano</span>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', backgroundColor: 'var(--bg-color)', padding: '2px 8px', borderRadius: '12px' }}>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', backgroundColor: 'var(--bg-inset)', padding: '2px 8px', borderRadius: '12px' }}>
                 {quotaInfo.plan === 'starter' || quotaInfo.plan === 'start' ? 'Starter' : quotaInfo.plan === 'pro' || quotaInfo.plan === 'mensal' ? 'Pro' : quotaInfo.plan === 'business' || quotaInfo.plan === 'anual' ? 'Business' : quotaInfo.plan}
               </span>
             </div>
@@ -3083,7 +3129,7 @@ export default function AdminDashboard() {
               {quotaInfo.used} / {quotaInfo.limit}
             </span>
           </div>
-          <div style={{ height: '8px', backgroundColor: 'var(--bg-color)', borderRadius: '100px', overflow: 'hidden', marginBottom: '8px' }}>
+          <div style={{ height: '8px', backgroundColor: 'var(--bg-inset)', borderRadius: '100px', overflow: 'hidden', marginBottom: '8px' }}>
             <div style={{ width: `${Math.min(quotaInfo.percentUsed, 100)}%`, height: '100%', backgroundColor: quotaInfo.percentUsed >= 95 ? 'var(--error)' : quotaInfo.percentUsed >= 80 ? '#f59e0b' : 'var(--primary)', borderRadius: '100px', transition: 'width 0.5s ease' }} />
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -3104,7 +3150,7 @@ export default function AdminDashboard() {
       {vendeNoApp && showQuotaUpgradeModal && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.7)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }} onClick={() => setShowQuotaUpgradeModal(false)}>
           <div className="card" style={{ maxWidth: '500px', width: '100%', padding: '40px', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-            <div style={{ backgroundColor: 'rgba(255, 77, 0, 0.1)', width: '64px', height: '64px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
+            <div style={{ backgroundColor: 'rgb(var(--primary-rgb) / 0.1)', width: '64px', height: '64px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
               <Flame size={32} color="var(--primary)" />
             </div>
             <h2 style={{ marginBottom: '12px' }}>Hora de crescer! 🚀</h2>
@@ -3114,16 +3160,16 @@ export default function AdminDashboard() {
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <button className="btn btn-pulse" style={{ padding: '14px', width: '100%', fontWeight: 'bold', backgroundColor: 'var(--primary)' }} onClick={() => window.open(`https://pay.cakto.com.br/pavdwiz_869704?email=${encodeURIComponent(userProfile?.email || '')}&name=${encodeURIComponent(userProfile?.name || '')}`, '_blank')}>
-                🔥 Combo Completo (Checklist + Ponto IA) — R$197/mês
+                Combo Completo (Checklist + Ponto IA) — R$197/mês
               </button>
               <button className="btn-secondary" style={{ padding: '14px', width: '100%', fontWeight: 'bold' }} onClick={() => window.open(`https://pay.cakto.com.br/e7c88df?email=${encodeURIComponent(userProfile?.email || '')}&name=${encodeURIComponent(userProfile?.name || '')}`, '_blank')}>
                 {/* Dizia só "Plano Anual com Desconto" logo abaixo do Combo, e o
                     link é o de Só Checklists anual: dava para entender que era o
                     Combo anual, que custa 12x R$167, não 12x R$97. */}
-                ⚡ Só Checklists anual — 12x R$ 97/mês
+                Só Checklists anual — 12x R$ 97/mês
               </button>
-              <button className="btn-secondary" style={{ padding: '14px', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }} onClick={() => window.open('https://wa.me/5522998851680?text=Olá,%20preciso%20de%20um%20plano%20Custom%20com%20mais%20funcionários%20no%20FireCheck.', '_blank')}>
-                💬 Plano Custom (&gt;50 funcionários no WhatsApp)
+              <button className="btn-secondary" style={{ padding: '14px', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }} onClick={() => window.open('https://wa.me/5522981118514?text=Olá,%20preciso%20de%20um%20plano%20Custom%20com%20mais%20funcionários%20no%20FireCheck.', '_blank')}>
+                Plano Custom (&gt;50 funcionários no WhatsApp)
               </button>
             </div>
             <button onClick={() => setShowQuotaUpgradeModal(false)} style={{ marginTop: '20px', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.85rem' }}>Fechar</button>
@@ -3136,7 +3182,7 @@ export default function AdminDashboard() {
       {/* ── Tabs Em Construção (Novas Funcionalidades) ──────────────────── */}
       {['agendamentos', 'planos_acao', 'exportacoes', 'suporte'].includes(tab) && (
         <div className="card animate-fade" style={{ padding: '80px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ backgroundColor: 'rgba(255, 77, 0, 0.1)', padding: '24px', borderRadius: '50%', marginBottom: '24px' }}>
+          <div style={{ backgroundColor: 'rgb(var(--primary-rgb) / 0.1)', padding: '24px', borderRadius: '50%', marginBottom: '24px' }}>
             <Activity size={48} color="var(--primary)" />
           </div>
           <h2 style={{ fontSize: '2rem', marginBottom: '16px' }}>Em Construção</h2>
@@ -3148,15 +3194,10 @@ export default function AdminDashboard() {
 
       {/* ── Tab: Notificações ─────────────────────────────────── */}
       {tab === 'notificacoes' && (
-        <div className="animate-fade" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+        <div className="animate-fade fc-notif" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           
-          <div style={{ padding: '0 8px' }}>
-             <h2 style={{ fontSize: '1.8rem', display: 'flex', alignItems: 'center', gap: '12px', margin: 0 }}>
-               <Bell color="var(--primary)" size={32} />
-               Notificações do Sistema
-             </h2>
-             <p style={{ color: 'var(--text-muted)', margin: '4px 0 0 0' }}>Gerencie de forma personalizada todos os alertas enviados no WhatsApp e Push.</p>
-          </div>
+          {/* O título já está no cabeçalho do painel (visual de 21/11/2026). */}
+          <p style={{ color: 'var(--text-muted)', margin: '-18px 0 0 2px', fontSize: '0.92rem' }}>Os avisos que chegam no WhatsApp e no celular.</p>
 
           {/* O WhatsApp da loja (quem envia) e os números extras (quem recebe). */}
           <WhatsappDaLoja />
@@ -3164,8 +3205,8 @@ export default function AdminDashboard() {
           <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
               {/* Configurações Gerais do WhatsApp */}
               <div className="card" style={{ padding: '24px', flex: 1, minWidth: '320px' }}>
-                 <h3 style={{ marginBottom: '16px', fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '8px', color: '#25D366' }}>
-                    📲 Seu número para receber os avisos
+                 <h3 style={{ marginBottom: '16px', fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    Seu número para receber os avisos
                  </h3>
                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '20px' }}>
                     Defina o número de telefone em que <strong>você</strong> recebe os alertas.
@@ -3176,7 +3217,7 @@ export default function AdminDashboard() {
                           type="checkbox" 
                           checked={whatsappActive} 
                           onChange={e => setWhatsappActive(e.target.checked)} 
-                          style={{ accentColor: '#25D366', width: '18px', height: '18px', cursor: 'pointer' }}
+                          style={{ cursor: 'pointer' }}
                        />
                        Habilitar Disparos no WhatsApp
                     </label>
@@ -3208,7 +3249,7 @@ export default function AdminDashboard() {
                           disabled={testandoWhats}
                           style={{ width: '100%', padding: '12px', borderRadius: '8px', fontSize: '0.92rem', fontWeight: 'bold', cursor: testandoWhats ? 'wait' : 'pointer', opacity: testandoWhats ? 0.7 : 1 }}
                        >
-                          {testandoWhats ? 'Enviando...' : '💬 Enviar mensagem de teste agora'}
+                          {testandoWhats ? 'Enviando...' : 'Enviar mensagem de teste agora'}
                        </button>
                        <small style={{ color: 'var(--text-muted)', display: 'block', marginTop: '6px', fontSize: '0.78rem' }}>
                           Manda uma mensagem real para o número acima. Se não chegar, o motivo aparece aqui.
@@ -3231,7 +3272,7 @@ export default function AdminDashboard() {
                                {testeWhats.numero ? ` ${testeWhats.numero}` : ''}. Se não aparecer em até um minuto,
                                o número está certo mas o aparelho pode estar sem internet.
                                {Array.isArray(testeWhats.avisos) && testeWhats.avisos.map((aviso, i) => (
-                                 <div key={i} style={{ marginTop: '8px', color: '#b45309', fontWeight: 'bold' }}>⚠️ {aviso}</div>
+                                 <div key={i} style={{ marginTop: '8px', color: '#b45309', fontWeight: 'bold' }}>{aviso}</div>
                                ))}
                              </>
                            ) : (
@@ -3246,7 +3287,7 @@ export default function AdminDashboard() {
               {/* Interruptores de Notificações */}
               <div className="card" style={{ padding: '24px', flex: 1.5, minWidth: '350px' }}>
                  <h3 style={{ marginBottom: '16px', fontSize: '1.25rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    ⚙️ Alertas de Notificação Personalizados
+                    Alertas de Notificação Personalizados
                  </h3>
                  <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '20px' }}>
                     Marque as opções abaixo para receber alertas em tempo real das operações selecionadas.
@@ -3262,7 +3303,7 @@ export default function AdminDashboard() {
                           id="opt-ponto-atraso"
                        />
                        <label htmlFor="opt-ponto-atraso" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>⏰ Atrasos de Colaborador (Ponto)</strong>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Atrasos de Colaborador (Ponto)</strong>
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Receber notificações quando um funcionário registrar entrada ou saída após o horário de tolerância configurado.</span>
                        </label>
                     </div>
@@ -3276,7 +3317,7 @@ export default function AdminDashboard() {
                           id="opt-checklist-reprovado"
                        />
                        <label htmlFor="opt-checklist-reprovado" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>⚠️ Checklist com Irregularidades (Reprovado)</strong>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Checklist com Irregularidades (Reprovado)</strong>
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Notificar imediatamente quando um colaborador finalizar um checklist que contenha alertas de falha ou irregularidades.</span>
                        </label>
                     </div>
@@ -3290,7 +3331,7 @@ export default function AdminDashboard() {
                           id="opt-checklist-aprovado"
                        />
                        <label htmlFor="opt-checklist-aprovado" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>✅ Checklist Concluído com Sucesso</strong>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Checklist Concluído com Sucesso</strong>
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Receber notificação quando um colaborador finalizar um checklist sem nenhuma irregularidade detectada.</span>
                        </label>
                     </div>
@@ -3304,7 +3345,7 @@ export default function AdminDashboard() {
                           id="opt-ocorrencia"
                        />
                        <label htmlFor="opt-ocorrencia" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>🚨 Ocorrência registrada pelo colaborador</strong>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Ocorrência registrada pelo colaborador</strong>
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Receber na hora quando alguém registrar algo fora da rotina — freezer desligado, equipamento quebrado, problema com fornecedor.</span>
                        </label>
                     </div>
@@ -3318,7 +3359,7 @@ export default function AdminDashboard() {
                           id="opt-descarte"
                        />
                        <label htmlFor="opt-descarte" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>📉 Descarte registrado pelo colaborador</strong>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Descarte registrado pelo colaborador</strong>
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Receber na hora o que foi jogado fora, com quantidade, motivo e valor estimado.</span>
                        </label>
                     </div>
@@ -3326,7 +3367,7 @@ export default function AdminDashboard() {
                     {/* Integração com o FireHub. Só mostra o estado: a ligação é
                         feita de dentro do FireHub, com o e-mail e a senha daqui. */}
                     <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '16px' }}>
-                       <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '4px' }}>🔗 Integração com o FireHub</strong>
+                       <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '4px' }}>Integração com o FireHub</strong>
                        {firehubLigacao?.conectado ? (
                           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
                              Conectado à loja <strong>{firehubLigacao.firehubLojaNome || '—'}</strong> do FireHub
@@ -3349,8 +3390,8 @@ export default function AdminDashboard() {
                           id="opt-checklist-atrasado"
                        />
                        <label htmlFor="opt-checklist-atrasado" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>📅 Checklist Pendente/Atrasado</strong>
-                          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Alertar caso o horário de checklist programado da loja seja ultrapassado e ninguém tenha preenchido o checklist correspondente.</span>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Checklist Pendente/Atrasado</strong>
+                          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Avisar quando passar a Hora Limite de uma tarefa e ninguém tiver enviado o checklist no dia.</span>
                        </label>
                     </div>
 
@@ -3363,8 +3404,8 @@ export default function AdminDashboard() {
                           id="opt-ponto-diario"
                        />
                        <label htmlFor="opt-ponto-diario" style={{ cursor: 'pointer' }}>
-                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>📊 Fechamento Diário de Ponto</strong>
-                          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Receber no final de cada dia de expediente um resumo de fechamento contendo a folha de ponto consolidada da loja.</span>
+                          <strong style={{ display: 'block', fontSize: '0.95rem' }}>Fechamento Diário de Ponto</strong>
+                          <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Todo dia às 8h, o resumo do ponto do dia anterior: as batidas de cada um, horas trabalhadas, faltas e batidas faltando.</span>
                        </label>
                     </div>
                  </div>
@@ -3380,8 +3421,8 @@ export default function AdminDashboard() {
       {/* ── Tab: Paywall Módulo Ponto ──────────────────── */}
       {(vendeNoApp && tab === 'ponto' &&!userProfile?.ponto_active && !userProfile?.cobranca_firehub && userProfile?.status !== 'trial' && userProfile?.email !== 'dugaburguer@gmail.com') && (
         <div className="card animate-fade" style={{ padding: '40px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', padding: '24px', borderRadius: '50%', marginBottom: '24px' }}>
-            <UserCheck size={48} color="#3b82f6" />
+          <div style={{ backgroundColor: 'rgb(var(--info-rgb) / 0.1)', padding: '24px', borderRadius: '50%', marginBottom: '24px' }}>
+            <UserCheck size={48} color="var(--info)" />
           </div>
           <h2 style={{ fontSize: '2rem', marginBottom: '16px' }}>
             Módulo: Controle de Ponto com IA
@@ -3458,7 +3499,7 @@ export default function AdminDashboard() {
             {/* SÓ PONTO */}
             <div className="card" style={{ width: '280px', padding: '24px', border: '1px solid var(--border-color)', position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ color: '#3b82f6', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px' }}>⏰ MÓDULO PONTO IA</div>
+                <div style={{ color: 'var(--info)', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px' }}>MÓDULO PONTO IA</div>
                 <h3 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Só Ponto IA</h3>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>Ponto com biometria facial e trava de GPS.</p>
                 <div style={{ fontSize: '2.4rem', fontWeight: 'bold', marginBottom: '4px' }}>
@@ -3480,10 +3521,10 @@ export default function AdminDashboard() {
             </div>
 
             {/* COMBO COMPLETO (DESTACADO) */}
-            <div className="card" style={{ width: '290px', padding: '24px', border: '2px solid var(--primary)', transform: 'scale(1.04)', position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 12px 30px rgba(255, 69, 0, 0.15)' }}>
-              <div style={{ position: 'absolute', top: '-14px', left: '50%', transform: 'translateX(-50%)', backgroundColor: 'var(--primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 'bold', color: 'white', whiteSpace: 'nowrap' }}>🔥 MAIS VENDIDO • MELHOR CUSTO</div>
+            <div className="card" style={{ width: '290px', padding: '24px', border: '2px solid var(--primary)', transform: 'scale(1.04)', position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 12px 30px rgb(var(--primary-rgb) / 0.15)' }}>
+              <div style={{ position: 'absolute', top: '-14px', left: '50%', transform: 'translateX(-50%)', backgroundColor: 'var(--primary)', padding: '4px 12px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 'bold', color: 'white', whiteSpace: 'nowrap' }}>MAIS VENDIDO • MELHOR CUSTO</div>
               <div>
-                <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px', marginTop: '6px' }}>⚡ PACOTE COMPLETO</div>
+                <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px', marginTop: '6px' }}>PACOTE COMPLETO</div>
                 <h3 style={{ fontSize: '1.5rem', marginBottom: '8px', color: 'var(--primary)' }}>Combo Tudo em 1</h3>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>Checklists Ilimitados + Ponto IA juntos.</p>
                 <div style={{ fontSize: '2.6rem', fontWeight: 'bold', marginBottom: '4px', color: '#0f172a' }}>
@@ -3493,7 +3534,7 @@ export default function AdminDashboard() {
                   {dashBillingCycle === 'anual' ? '12x R$ 167 (Economiza R$ 360)' : 'Economize R$ 101/mês vs 2 separados'}
                 </div>
                 <div style={{ fontSize: '0.85rem', marginBottom: '24px', color: 'var(--text-color)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ color: '#047857', fontWeight: 'bold' }}>🎁 BÔNUS: Até 50 colaboradores</div>
+                  <div style={{ color: '#047857', fontWeight: 'bold' }}>BÔNUS: Até 50 colaboradores</div>
                   <div>• <strong>Checklists ILIMITADOS</strong></div>
                   <div>• Ponto com Reconhecimento Facial</div>
                   <div>• Trava de GPS + WhatsApp</div>
@@ -3507,7 +3548,7 @@ export default function AdminDashboard() {
             {/* SÓ CHECKLISTS */}
             <div className="card" style={{ width: '280px', padding: '24px', border: '1px solid var(--border-color)', position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ color: '#ff4500', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px' }}>📋 MÓDULO CHECKLIST</div>
+                <div style={{ color: 'var(--primary)', fontWeight: 'bold', fontSize: '0.8rem', marginBottom: '4px' }}>MÓDULO CHECKLIST</div>
                 <h3 style={{ fontSize: '1.4rem', marginBottom: '8px' }}>Só Checklists</h3>
                 <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '16px' }}>Auditorias e vistorias ilimitadas com IA.</p>
                 <div style={{ fontSize: '2.4rem', fontWeight: 'bold', marginBottom: '4px' }}>
@@ -3561,164 +3602,96 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* ── Tab: Auditoria em Tempo Real ─────────────────────────────────── */}
+      {/* ── Tab: Auditoria em Tempo Real (visual de 21/11/2026) ─────────────── */}
       {tab === 'auditoria' && (
-        <div className="card" style={{ padding: '0' }}>
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-              <Activity size={20} color="var(--primary)" /> Auditoria em Tempo Real
-            </h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Filtrar Categoria:</label>
-              <select 
-                value={categoryFilter} 
-                onChange={e => setCategoryFilter(e.target.value)}
-                style={{
-                  backgroundColor: 'var(--bg-color)',
-                  color: 'var(--text-main)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '6px',
-                  padding: '6px 12px',
-                  fontSize: '0.85rem',
-                  outline: 'none'
-                }}
-              >
-                <option value="todos">Todos os Segmentos</option>
+        <div className="card fc-aud" ref={listaDaAuditoriaRef} style={{ scrollMarginTop: '20px' }}>
+          <div className="fc-aud-cab">
+            <h3>Auditoria em tempo real</h3>
+            <span className="fc-olho"><i className="fc-vivo" />atualiza sozinho</span>
+            <div className="fc-filtros">
+              {filtroStatus && (
+                <span className="fc-chip">
+                  hoje, só: <b>{filtroStatus === 'aprovado' ? 'aprovados' : filtroStatus === 'reprovado' ? 'reprovados' : 'sem foto ou aguardando'}</b>
+                  <button onClick={() => setFiltroStatus(null)} aria-label="Ver todos">×</button>
+                </span>
+              )}
+              <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} aria-label="Filtrar por segmento">
+                <option value="todos">Todos os segmentos</option>
                 <option value="geral">Geral / Padrão</option>
                 <option value="loja">Loja / Varejo</option>
                 <option value="restaurante">Restaurante / Alimentação</option>
                 <option value="consultorio">Consultório / Clínicas</option>
                 <option value="veiculo">Frota / Veicular</option>
               </select>
-              <select
-                value={filtroBaixa}
-                onChange={e => setFiltroBaixa(e.target.value)}
-                aria-label="Filtrar por baixa"
-                style={{
-                  backgroundColor: 'var(--bg-color)',
-                  color: 'var(--text-main)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '6px',
-                  padding: '6px 12px',
-                  fontSize: '0.85rem',
-                  outline: 'none'
-                }}
-              >
+              <select value={filtroBaixa} onChange={e => setFiltroBaixa(e.target.value)} aria-label="Filtrar por baixa">
                 <option value="todos">Todos</option>
                 <option value="pendentes">Aguardando baixa</option>
                 <option value="verificados">Verificados</option>
               </select>
             </div>
           </div>
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div>
             {(() => {
               const filteredSubmissions = submissions.filter(s => {
                 if (filtroBaixa === 'pendentes' && s.resolved) return false;
                 if (filtroBaixa === 'verificados' && !s.resolved) return false;
+                if (filtroStatus) {
+                  const st = statusDaSubmissao(s);
+                  if (filtroStatus === 'outros' ? ['aprovado', 'reprovado'].includes(st) : st !== filtroStatus) return false;
+                  if (!ehHojeEmSP(s.created_at)) return false;
+                }
                 if (categoryFilter === 'todos') return true;
                 const cl = checklists?.find(c => c.id === s.checklist_id);
                 return cl && cl.category === categoryFilter;
               });
 
               return filteredSubmissions.length > 0 ? filteredSubmissions.map(s => {
-                const completedTasks = s.tasks?.filter(t => t.done)?.length || 0;
-                const totalTasks = s.tasks?.length || 1;
+                const tarefas = s.tasks || [];
+                const completedTasks = tarefas.filter(t => t.done).length;
+                const totalTasks = tarefas.length || 1;
                 const pct = Math.round((completedTasks / totalTasks) * 100);
-                
-                // _meta e global_error são metadados do processamento, não pareceres da
-                // IA sobre tarefas. Contá-los fazia uma submissão que a IA nunca analisou
-                // ser exibida como "Aprovado pela IA".
-                const feedbacks = Object.entries(s.feedback_info || {})
-                  .filter(([k]) => !k.startsWith('_') && k !== 'global_error')
-                  .map(([, v]) => v);
-                const hasWarnings = feedbacks.some(f => f?.status === 'warning' || f?.status === 'error');
-                const tarefasComFoto = (s.tasks || []).filter(t => t.photo && !t.forceOverride);
-                const hasPhotos = tarefasComFoto.length > 0;
-                const globalError = s.feedback_info?.global_error;
-                const revisaoManual = s.feedback_info?._meta?.status === 'revisao_manual';
-
-                let status = 'pendente';
-                if (globalError || revisaoManual) status = 'falha';
-                else if (hasPhotos) {
-                  if (hasWarnings) status = 'reprovado';
-                  // Só é aprovado quando TODAS as fotos foram analisadas. Antes,
-                  // uma análise parcial (1 de 8 fotos) já virava aprovação.
-                  else if (feedbacks.length >= tarefasComFoto.length) status = 'aprovado';
-                  else status = 'pendente';
-                } else {
-                  status = 'ignorado';
-                }
+                const status = statusDaSubmissao(s);
+                const cl = checklists?.find(c => c.id === s.checklist_id);
+                const marcas = tarefas.map((t, i) => (tarefaReprovada(s, t) ? ((i + 0.5) / tarefas.length) * 100 : null)).filter(m => m != null);
+                // Reprovado = barra inteira vermelha (pedido do Douglas, 21/11: sem o risco no meio).
+                const cor = ['reprovado', 'falha'].includes(status) ? 'var(--bad)' : status === 'ignorado' ? '#A8A4AB' : pct === 100 ? 'var(--ok)' : 'var(--primary)';
+                const quando = new Date(s.created_at);
 
                 return (
-                  <div key={s.id} 
-                    onClick={() => abrirDetalheSubmissao(s)}
-                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', backgroundColor: 'var(--bg-color)', borderRadius: '10px', gap: '12px', flexWrap: 'wrap', cursor: 'pointer', border: '1px solid transparent', transition: 'all 0.2s' }}
-                    onMouseOver={(e) => e.currentTarget.style.borderColor = 'var(--primary)'}
-                    onMouseOut={(e) => e.currentTarget.style.borderColor = 'transparent'}
-                  >
-                    <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flex: 1, minWidth: '250px' }}>
-                      {s.selfie && <img src={s.selfie} alt="Selfie" style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--primary)' }} />}
-                      <div style={{ flex: 1 }}>
-                        <h4 style={{ fontSize: '1rem', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          {checklists?.find(c => c.id === s.checklist_id)?.title || s.checklist_title || 'Checklist Concluído'}
-                          {checklists?.find(c => c.id === s.checklist_id)?.category === 'veiculo' && (
-                            <span style={{ fontSize: '0.7rem', padding: '2px 6px', backgroundColor: 'rgba(255, 69, 0, 0.1)', color: 'var(--primary)', borderRadius: '4px', fontWeight: 'bold' }}>
-                              🚗 Veicular
-                            </span>
-                          )}
-                        </h4>
-                        <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>👤 {s.employee_name} · 🏬 {s.store}</p>
-                        {/* Enviado depois de a conferência ter apontado o erro na
-                            tela do funcionário. Não é o mesmo que "reprovado": aqui
-                            ele leu o motivo, pôde refazer e escolheu enviar assim. */}
-                        {s.enviado_ciente && (
-                          <div style={{ marginTop: '6px', display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 10px', borderRadius: '999px', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', fontSize: '0.75rem', color: '#b91c1c', fontWeight: 'bold' }}>
-                            🚨 Enviou ciente da reprovação
-                          </div>
-                        )}
-                        <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <BarPct pct={pct} color={pct === 100 ? 'var(--success)' : pct > 60 ? '#FFA000' : 'var(--error)'} />
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{pct}%</span>
-                        </div>
+                  <div key={s.id} className="fc-lin" onClick={() => abrirDetalheSubmissao(s)}>
+                    <span className="fc-av">{temImagem(s.selfie) ? <img src={s.selfie} alt="" /> : iniciais(s.employee_name)}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="fc-t">
+                        {cl?.title || s.checklist_title || 'Checklist'}
+                        {cl?.category === 'veiculo' && <span className="fc-tag-p">Veicular</span>}
                       </div>
+                      <div className="fc-m">{s.employee_name} · {completedTasks} de {tarefas.length} tarefas{marcas.length ? `, ${marcas.length} reprovada${marcas.length > 1 ? 's' : ''}` : ''}</div>
+                      {/* Enviado depois de a conferência ter apontado o erro na tela do
+                          funcionário: ele leu o motivo, pôde refazer e enviou assim. */}
+                      {s.enviado_ciente && <span className="fc-ciente">Enviou ciente da reprovação</span>}
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
-                        <StatusBadge status={status} />
-                        {/* A baixa do gestor: sem ela a lista não dizia quais
-                            checklists já tinham sido conferidos. */}
-                        {s.resolved ? (
-                          <span style={{ padding: '4px 10px', borderRadius: '20px', fontSize: '0.75rem', fontWeight: 'bold', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: 'var(--success)', maxWidth: '260px', textAlign: 'right' }}>
-                            ✔ {textoDaBaixa(s)}
-                          </span>
-                        ) : (
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleResolveSubmission(s.id); }}
-                            style={{ fontSize: '0.75rem', padding: '4px 10px', backgroundColor: 'transparent', color: 'var(--success)', border: '1px solid var(--success)', borderRadius: '20px', cursor: 'pointer', fontWeight: 'bold' }}
-                          >
-                            Dar baixa
-                          </button>
-                        )}
-                        {(status === 'pendente' || status === 'falha') && (
-                          <button 
-                            onClick={(e) => handleReprocessAudit(e, s.id)}
-                            disabled={reprocessando.has(s.id)}
-                            style={{ fontSize: '0.7rem', padding: '4px 8px', backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid #3b82f6', borderRadius: '4px', cursor: 'pointer' }}
-                          >
-                            {reprocessando.has(s.id) ? 'Reprocessando…' : 'Tentar Novamente'}
-                          </button>
-                        )}
-                      </div>
-                      <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginTop: '6px' }}>
-                        <Clock size={12} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                        {new Date(s.created_at).toLocaleDateString('pt-BR')} {new Date(s.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-                      </p>
+                    <div className="fc-lin-barra"><BarraLuz pct={pct} cor={cor} corre={pct < 100} /></div>
+                    <span className="fc-pct"><b>{pct}</b>%</span>
+                    <span className="fc-selo-cel">
+                      {/* A baixa do gestor: sem ela a lista não dizia quais checklists já tinham sido conferidos. */}
+                      <Selo status={status} sub={s.resolved ? textoDaBaixa(s) : status === 'reprovado' ? 'aguardando você conferir' : null} />
+                    </span>
+                    <div className="fc-acoes">
+                      <span className="fc-hora">{ehHojeEmSP(s.created_at) ? 'hoje' : quando.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} {quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                      {!s.resolved && (
+                        <button className="fc-mini-btn" onClick={(e) => { e.stopPropagation(); handleResolveSubmission(s.id); }}>Dar baixa</button>
+                      )}
+                      {(status === 'pendente' || status === 'falha') && (
+                        <button className="fc-mini-btn info" onClick={(e) => handleReprocessAudit(e, s.id)} disabled={reprocessando.has(s.id)}>
+                          {reprocessando.has(s.id) ? 'Reprocessando…' : 'Tentar de novo'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               }) : (
-                <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-                  <p>Nenhuma auditoria realizada no período para esta categoria.</p>
+                <div className="fc-vazio">
+                  {filtroStatus ? 'Nenhum checklist de hoje neste filtro.' : 'Nenhuma auditoria realizada no período para esta categoria.'}
                 </div>
               );
             })()}
@@ -3727,286 +3700,127 @@ export default function AdminDashboard() {
       )}
 
       {/* ── Tab: Ranking de Funcionários ─────────────────────────────────── */}
-      {tab === 'ranking' && (
-        <div className="card" style={{ padding: '0', overflow: 'hidden' }}>
-          {/* Header e Filtros */}
-          <div style={{ padding: '24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-            <div>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-                <Trophy size={22} color="#f59e0b" /> Ranking de Performance da Equipe
-              </h3>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '4px', marginBottom: 0 }}>
-                Métricas de conformidade e auditorias dos colaboradores
-              </p>
-            </div>
-            
-            {/* Filtros de Período */}
-            <div style={{ display: 'flex', backgroundColor: 'var(--bg-main)', padding: '4px', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-              <button 
-                onClick={() => setRankingPeriod('hoje')} 
-                style={{ border: 'none', padding: '6px 16px', borderRadius: '6px', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s', backgroundColor: rankingPeriod === 'hoje' ? 'var(--primary)' : 'transparent', color: rankingPeriod === 'hoje' ? 'white' : 'var(--text-muted)' }}
-              >
-                Hoje
-              </button>
-              <button 
-                onClick={() => setRankingPeriod('semana')} 
-                style={{ border: 'none', padding: '6px 16px', borderRadius: '6px', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s', backgroundColor: rankingPeriod === 'semana' ? 'var(--primary)' : 'transparent', color: rankingPeriod === 'semana' ? 'white' : 'var(--text-muted)' }}
-              >
-                Semana
-              </button>
-              <button 
-                onClick={() => setRankingPeriod('mes')} 
-                style={{ border: 'none', padding: '6px 16px', borderRadius: '6px', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s', backgroundColor: rankingPeriod === 'mes' ? 'var(--primary)' : 'transparent', color: rankingPeriod === 'mes' ? 'white' : 'var(--text-muted)' }}
-              >
-                Mês
-              </button>
-              <button 
-                onClick={() => setRankingPeriod('personalizado')} 
-                style={{ border: 'none', padding: '6px 16px', borderRadius: '6px', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s', backgroundColor: rankingPeriod === 'personalizado' ? 'var(--primary)' : 'transparent', color: rankingPeriod === 'personalizado' ? 'white' : 'var(--text-muted)' }}
-              >
-                Personalizado
-              </button>
-            </div>
-          </div>
+      {tab === 'ranking' && (() => {
+        // Ranking (visual de 21/11/2026): mesma conta de antes, apresentação nova.
+        const now = new Date();
+        const filteredSubmissions = submissions.filter(sub => {
+          const subDate = new Date(sub.created_at);
+          if (rankingPeriod === 'hoje') {
+            return subDate.toDateString() === now.toDateString();
+          } else if (rankingPeriod === 'semana') {
+            const diffDays = Math.ceil(Math.abs(now - subDate) / (1000 * 60 * 60 * 24));
+            return diffDays <= 7;
+          } else if (rankingPeriod === 'mes') {
+            return subDate.getMonth() === now.getMonth() && subDate.getFullYear() === now.getFullYear();
+          } else if (rankingPeriod === 'personalizado') {
+            const startLimit = rankingCustomDates.start ? new Date(rankingCustomDates.start + 'T00:00:00') : null;
+            const endLimit = rankingCustomDates.end ? new Date(rankingCustomDates.end + 'T23:59:59') : null;
+            if (startLimit && subDate < startLimit) return false;
+            if (endLimit && subDate > endLimit) return false;
+            return true;
+          }
+          return true;
+        });
 
-          {/* Seletores Personalizados */}
-          {rankingPeriod === 'personalizado' && (
-            <div style={{ padding: '12px 24px 20px 24px', backgroundColor: 'var(--bg-main)', borderBottom: '1px solid var(--border-color)', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 'bold' }}>De:</span>
-                <input 
-                  type="date" 
-                  value={rankingCustomDates.start} 
-                  onChange={(e) => setRankingCustomDates({ ...rankingCustomDates, start: e.target.value })} 
-                  className="input-field" 
-                  style={{ width: '150px', padding: '6px 10px', fontSize: '0.85rem', margin: 0 }}
-                />
+        let totalTasksCompleted = 0;
+        let totalTasksPossible = 0;
+        const rankingData = filteredSubmissions.reduce((acc, sub) => {
+          const name = sub.employee_name;
+          const completed = sub.tasks?.filter(t => t.done)?.length || 0;
+          const total = sub.tasks?.length || 1;
+          if (!acc[name]) acc[name] = { name, totalCompleted: 0, totalPossible: 0, envios: 0 };
+          acc[name].totalCompleted += completed;
+          acc[name].totalPossible += total;
+          acc[name].envios += 1;
+          totalTasksCompleted += completed;
+          totalTasksPossible += total;
+          return acc;
+        }, {});
+        const teamEfficiency = totalTasksPossible > 0 ? Math.round((totalTasksCompleted / totalTasksPossible) * 100) : 0;
+        const sortedRanking = Object.values(rankingData)
+          .map(r => ({ nome: r.name, pct: Math.round((r.totalCompleted / r.totalPossible) * 100), concluidos: r.totalCompleted, total: r.totalPossible, envios: r.envios }))
+          .sort((a, b) => b.pct - a.pct || b.concluidos - a.concluidos)
+          .map((r, idx) => ({ ...r, pos: idx + 1 }));
+        const corDoPct = (p) => (p >= 90 ? 'var(--ok)' : p >= 70 ? '#D97706' : 'var(--bad)');
+        const rotuloDoPct = (p) => (p >= 90 ? 'Destaque' : p >= 70 ? 'Em evolução' : 'Precisa de atenção');
+        const podio = [sortedRanking[1], sortedRanking[0], sortedRanking[2]].filter(Boolean);
+
+        return (
+          <>
+            <div className="fc-barra-ferr">
+              <div className="fc-seg" role="tablist" aria-label="Período do ranking">
+                {[['hoje', 'Hoje'], ['semana', '7 dias'], ['mes', 'Este mês'], ['personalizado', 'Escolher datas']].map(([chave, nome]) => (
+                  <button key={chave} role="tab" aria-selected={rankingPeriod === chave} className={rankingPeriod === chave ? 'on' : ''} onClick={() => setRankingPeriod(chave)}>{nome}</button>
+                ))}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 'bold' }}>Até:</span>
-                <input 
-                  type="date" 
-                  value={rankingCustomDates.end} 
-                  onChange={(e) => setRankingCustomDates({ ...rankingCustomDates, end: e.target.value })} 
-                  className="input-field" 
-                  style={{ width: '150px', padding: '6px 10px', fontSize: '0.85rem', margin: 0 }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Dados Calculados */}
-          {(() => {
-            const now = new Date();
-            const filteredSubmissions = submissions.filter(sub => {
-              const subDate = new Date(sub.created_at);
-              if (rankingPeriod === 'hoje') {
-                return subDate.toDateString() === now.toDateString();
-              } else if (rankingPeriod === 'semana') {
-                const diffTime = Math.abs(now - subDate);
-                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-                return diffDays <= 7;
-              } else if (rankingPeriod === 'mes') {
-                return subDate.getMonth() === now.getMonth() && subDate.getFullYear() === now.getFullYear();
-              } else if (rankingPeriod === 'personalizado') {
-                const startLimit = rankingCustomDates.start ? new Date(rankingCustomDates.start + 'T00:00:00') : null;
-                const endLimit = rankingCustomDates.end ? new Date(rankingCustomDates.end + 'T23:59:59') : null;
-                if (startLimit && subDate < startLimit) return false;
-                if (endLimit && subDate > endLimit) return false;
-                return true;
-              }
-              return true;
-            });
-
-            let totalTasksCompleted = 0;
-            let totalTasksPossible = 0;
-
-            const rankingData = filteredSubmissions.reduce((acc, sub) => {
-              const name = sub.employee_name;
-              const completed = sub.tasks?.filter(t => t.done)?.length || 0;
-              const total = sub.tasks?.length || 1;
-              if (!acc[name]) acc[name] = { name, totalCompleted: 0, totalPossible: 0 };
-              acc[name].totalCompleted += completed;
-              acc[name].totalPossible += total;
-              
-              totalTasksCompleted += completed;
-              totalTasksPossible += total;
-              return acc;
-            }, {});
-
-            const teamEfficiency = totalTasksPossible > 0 ? Math.round((totalTasksCompleted / totalTasksPossible) * 100) : 0;
-
-            const sortedRanking = Object.values(rankingData)
-              .map(r => ({
-                nome: r.name,
-                pct: Math.round((r.totalCompleted / r.totalPossible) * 100),
-                concluidos: r.totalCompleted,
-                total: r.totalPossible
-              }))
-              .sort((a, b) => b.pct - a.pct)
-              .map((r, idx) => ({ ...r, pos: idx + 1 }));
-
-            if (sortedRanking.length === 0) {
-              return (
-                <div style={{ textAlign: 'center', padding: '60px 24px', color: 'var(--text-muted)' }}>
-                  <Trophy size={48} color="var(--border-color)" style={{ marginBottom: '16px' }} />
-                  <p style={{ margin: 0, fontSize: '1.05rem', fontWeight: '500' }}>Nenhum checklist auditado neste período.</p>
-                  <p style={{ margin: '4px 0 0 0', fontSize: '0.85rem' }}>Os dados do ranking aparecerão assim que os funcionários realizarem submissões.</p>
+              {rankingPeriod === 'personalizado' && (
+                <div className="fc-periodo">
+                  <CalendarClock size={15} color="var(--primary)" />
+                  <input type="date" value={rankingCustomDates.start} onChange={(e) => setRankingCustomDates({ ...rankingCustomDates, start: e.target.value })} aria-label="De" />
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>até</span>
+                  <input type="date" value={rankingCustomDates.end} onChange={(e) => setRankingCustomDates({ ...rankingCustomDates, end: e.target.value })} aria-label="Até" />
                 </div>
-              );
-            }
+              )}
+            </div>
 
-            return (
-              <div>
-                {/* Banner de Estatísticas da Equipe */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', padding: '24px 24px 12px 24px' }}>
-                  <div style={{ backgroundColor: 'var(--bg-main)', padding: '16px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Tarefas Concluídas</span>
-                    <h4 style={{ margin: '8px 0 4px 0', fontSize: '2rem', color: 'var(--text-main)', fontWeight: '800' }}>{totalTasksCompleted}</h4>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>acumulado do período</span>
-                  </div>
-                  
-                  <div style={{ backgroundColor: 'var(--bg-main)', padding: '16px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Média de Conformidade</span>
-                    <h4 style={{ margin: '8px 0 4px 0', fontSize: '2rem', color: teamEfficiency >= 90 ? 'var(--success)' : teamEfficiency >= 70 ? '#f59e0b' : 'var(--error)', fontWeight: '800' }}>{teamEfficiency}%</h4>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>auditoria geral da equipe</span>
-                  </div>
-
-                  <div style={{ backgroundColor: 'var(--bg-main)', padding: '16px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Líder do Ranking</span>
-                    <h4 style={{ margin: '8px 0 4px 0', fontSize: '1.2rem', color: 'var(--primary)', fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '160px', textAlign: 'center' }}>
-                      👑 {sortedRanking[0].nome}
-                    </h4>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 'bold' }}>{sortedRanking[0].pct}% de acertos</span>
+            {sortedRanking.length === 0 ? (
+              <div className="card fc-vazio">
+                <Trophy size={36} style={{ marginBottom: '10px', opacity: 0.35 }} />
+                <p style={{ fontWeight: 500, color: 'var(--text-main)' }}>Nenhum checklist enviado neste período.</p>
+                <p style={{ fontSize: '0.85rem', marginTop: '4px' }}>O ranking aparece assim que a equipe começar a enviar.</p>
+              </div>
+            ) : (
+              <>
+                <div className="fc-resumo card">
+                  <div><span className="fc-olho-rot">Tarefas feitas</span><strong className="mono">{totalTasksCompleted}</strong></div>
+                  <div><span className="fc-olho-rot">Pessoas no ranking</span><strong className="mono">{sortedRanking.length}</strong></div>
+                  <div><span className="fc-olho-rot">Na liderança</span><strong style={{ fontSize: '20px', letterSpacing: '-0.5px', marginTop: '12px' }}>{sortedRanking[0].nome}</strong></div>
+                  <div className="fc-resumo-barra">
+                    <span className="fc-olho-rot">Conformidade da equipe <b className="mono" style={{ marginLeft: 'auto', color: corDoPct(teamEfficiency), letterSpacing: 0 }}>{teamEfficiency}%</b></span>
+                    <BarraLuz pct={teamEfficiency} cor={corDoPct(teamEfficiency)} />
                   </div>
                 </div>
 
-                {/* Visualização de Pódio (Top 3) */}
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', gap: '12px', margin: '32px auto 24px auto', padding: '0 24px', maxWidth: '500px', flexWrap: 'nowrap' }}>
-                  {/* 2º Lugar */}
-                  {sortedRanking[1] && (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '110px' }}>
-                      <div style={{ position: 'relative', marginBottom: '8px' }}>
-                        <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.05)', border: '2px solid #94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--text-main)', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
-                          {sortedRanking[1].nome.substring(0, 2).toUpperCase()}
-                        </div>
-                        <div style={{ position: 'absolute', bottom: '-4px', right: '-4px', backgroundColor: '#94a3b8', color: '#1e293b', borderRadius: '50%', width: '20px', height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', fontWeight: 'bold' }}>🥈</div>
-                      </div>
-                      <span style={{ fontWeight: '600', fontSize: '0.8rem', color: 'var(--text-main)', textAlign: 'center', maxWidth: '90px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sortedRanking[1].nome}</span>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--primary)' }}>{sortedRanking[1].pct}%</span>
-                      <div style={{ height: '60px', width: '70px', background: 'linear-gradient(to top, rgba(148,163,184,0.1), rgba(148,163,184,0.01))', border: '1px solid rgba(148,163,184,0.2)', borderBottom: 'none', borderRadius: '8px 8px 0 0', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '12px' }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#94a3b8' }}>2º</span>
-                      </div>
+                {/* Pódio: 2º, 1º (destaque grafite) e 3º */}
+                <div className="fc-podio">
+                  {podio.map(r => (
+                    <div key={r.pos} className={`fc-podio-c card${r.pos === 1 ? ' lider' : ''}`}>
+                      <span className="fc-podio-pos mono">{String(r.pos).padStart(2, '0')}</span>
+                      {r.pos === 1 && <span className="fc-podio-trofeu"><Trophy size={16} /></span>}
+                      <span className="fc-podio-av">{iniciais(r.nome)}</span>
+                      <strong className="fc-podio-nome">{r.nome}</strong>
+                      <span className="fc-podio-pct mono">{r.pct}<small>%</small></span>
+                      <span className="fc-podio-sub">{r.concluidos} de {r.total} tarefas</span>
                     </div>
-                  )}
-
-                  {/* 1º Lugar */}
-                  {sortedRanking[0] && (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '130px', zIndex: 2 }}>
-                      <div style={{ position: 'relative', marginBottom: '8px' }}>
-                        <div style={{ width: '70px', height: '70px', borderRadius: '50%', background: 'linear-gradient(135deg, #fef08a, #fbbf24)', border: '3px solid #f59e0b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem', fontWeight: 'bold', color: '#78350f', boxShadow: '0 6px 20px rgba(245,158,11,0.25)' }}>
-                          {sortedRanking[0].nome.substring(0, 2).toUpperCase()}
-                        </div>
-                        <div style={{ position: 'absolute', top: '-14px', left: '50%', transform: 'translateX(-50%) rotate(-5deg)', fontSize: '1.3rem' }}>👑</div>
-                        <div style={{ position: 'absolute', bottom: '-4px', right: '-4px', backgroundColor: '#fbbf24', color: '#78350f', borderRadius: '50%', width: '22px', height: '22px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem', fontWeight: 'bold' }}>🥇</div>
-                      </div>
-                      <span style={{ fontWeight: 'bold', fontSize: '0.85rem', color: 'var(--text-main)', textAlign: 'center', maxWidth: '110px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sortedRanking[0].nome}</span>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: 'var(--success)' }}>{sortedRanking[0].pct}%</span>
-                      <div style={{ height: '90px', width: '80px', background: 'linear-gradient(to top, rgba(245,158,11,0.15), rgba(245,158,11,0.02))', border: '2px solid rgba(245,158,11,0.25)', borderBottom: 'none', borderRadius: '8px 8px 0 0', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '12px' }}>
-                        <span style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#fbbf24' }}>1º</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 3º Lugar */}
-                  {sortedRanking[2] && (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '110px' }}>
-                      <div style={{ position: 'relative', marginBottom: '8px' }}>
-                        <div style={{ width: '56px', height: '56px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.05)', border: '2px solid #ca8a04', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.1rem', fontWeight: 'bold', color: 'var(--text-main)', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
-                          {sortedRanking[2].nome.substring(0, 2).toUpperCase()}
-                        </div>
-                        <div style={{ position: 'absolute', bottom: '-4px', right: '-4px', backgroundColor: '#ca8a04', color: '#fef08a', borderRadius: '50%', width: '20px', height: '20px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', fontWeight: 'bold' }}>🥉</div>
-                      </div>
-                      <span style={{ fontWeight: '600', fontSize: '0.8rem', color: 'var(--text-main)', textAlign: 'center', maxWidth: '90px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sortedRanking[2].nome}</span>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--primary)' }}>{sortedRanking[2].pct}%</span>
-                      <div style={{ height: '45px', width: '70px', background: 'linear-gradient(to top, rgba(202,138,4,0.1), rgba(202,138,4,0.01))', border: '1px solid rgba(202,138,4,0.2)', borderBottom: 'none', borderRadius: '8px 8px 0 0', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '12px' }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#ca8a04' }}>3º</span>
-                      </div>
-                    </div>
-                  )}
+                  ))}
                 </div>
 
-                {/* Lista Completa e Detalhada dos Colaboradores */}
-                <div style={{ padding: '0 24px 24px 24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {sortedRanking.map(r => {
-                    const badgeColor = r.pct >= 90 ? 'var(--success)' : r.pct >= 70 ? '#f59e0b' : 'var(--error)';
-                    const badgeText = r.pct >= 90 ? '🔥 Super Produtivo' : r.pct >= 70 ? '🏃 Em Evolução' : '⚠️ Precisa Atenção';
-                    const isTop3 = r.pos <= 3;
-                    
-                    return (
-                      <div 
-                        key={r.pos} 
-                        style={{ 
-                          display: 'flex', 
-                          alignItems: 'center', 
-                          gap: '16px', 
-                          padding: '16px', 
-                          backgroundColor: 'var(--bg-main)', 
-                          borderRadius: '12px',
-                          border: isTop3 ? `1px solid ${badgeColor}25` : '1px solid var(--border-color)',
-                          boxShadow: isTop3 ? `0 4px 12px ${badgeColor}04` : 'none',
-                          transition: 'transform 0.2s',
-                          cursor: 'default'
-                        }}
-                        onMouseOver={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
-                        onMouseOut={(e) => { e.currentTarget.style.transform = 'none'; }}
-                      >
-                        {/* Posição */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '36px', height: '36px', borderRadius: '50%', backgroundColor: 'rgba(255,255,255,0.03)', fontWeight: 'bold', fontSize: '0.95rem' }}>
-                          {r.pos === 1 ? '🥇' : r.pos === 2 ? '🥈' : r.pos === 3 ? '🥉' : `#${r.pos}`}
-                        </div>
-
-                        {/* Foto/Avatar */}
-                        <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '0.85rem', color: 'var(--text-muted)', flexShrink: 0 }}>
-                          {r.nome.substring(0, 2).toUpperCase()}
-                        </div>
-
-                        {/* Informações */}
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
-                            <span style={{ fontWeight: '700', fontSize: '0.95rem', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.nome}</span>
-                            <span style={{ fontWeight: '800', fontSize: '0.95rem', color: badgeColor }}>{r.pct}%</span>
-                          </div>
-                          
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <div style={{ flex: 1 }}>
-                              <BarPct pct={r.pct} color={badgeColor} />
-                            </div>
-                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', flexShrink: 0, fontWeight: '500' }}>
-                              {r.concluidos}/{r.total} tarefas
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Badges de Destaque */}
-                        <div style={{ display: 'none', mdDisplay: 'block' }}>
-                          <span style={{ backgroundColor: `${badgeColor}15`, color: badgeColor, border: `1px solid ${badgeColor}30`, padding: '4px 10px', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 'bold', whiteSpace: 'nowrap' }}>
-                            {badgeText}
-                          </span>
-                        </div>
+                <div className="card fc-aud">
+                  <div className="fc-aud-cab"><h3>Classificação completa</h3></div>
+                  {sortedRanking.map(r => (
+                    <div key={r.pos} className="fc-rk">
+                      <span className="fc-rk-pos mono">{String(r.pos).padStart(2, '0')}</span>
+                      <span className="fc-av">{iniciais(r.nome)}</span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="fc-t">{r.nome}</div>
+                        <div className="fc-m">{r.concluidos} de {r.total} tarefas · {r.envios} checklist{r.envios === 1 ? '' : 's'}</div>
                       </div>
-                    );
-                  })}
+                      <div className="fc-lin-barra"><BarraLuz pct={r.pct} cor={corDoPct(r.pct)} /></div>
+                      <span className="fc-pct"><b>{r.pct}</b>%</span>
+                      <span className="fc-selo" style={{ '--c': corDoPct(r.pct) }}><i /><span>{rotuloDoPct(r.pct)}</span></span>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
+              </>
+            )}
+          </>
+        );
+      })()}
 
       {/* ── Tab: Landing Page Analytics ─────────────────────────────────────── */}
       {tab === 'codigos' && isMaster && <CodigosDeAtivacao addToast={addToast} />}
 
+      {tab === 'quiz' && isMaster && <ConversaoDoSite />}
       {tab === 'quiz' && (
         <div className="card" style={{ padding: '0' }}>
           <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
@@ -4046,12 +3860,12 @@ export default function AdminDashboard() {
 
               return (
                 <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-                  <div style={{ textAlign: 'center', backgroundColor: 'rgba(59, 130, 246, 0.1)', padding: '10px 20px', borderRadius: '8px', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
-                    <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: '#3b82f6', display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
-                      <div style={{ width: '8px', height: '8px', backgroundColor: '#3b82f6', borderRadius: '50%', animation: 'pulse 2s infinite' }}></div>
+                  <div style={{ textAlign: 'center', backgroundColor: 'rgb(var(--info-rgb) / 0.1)', padding: '10px 20px', borderRadius: '8px', border: '1px solid rgb(var(--info-rgb) / 0.3)' }}>
+                    <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--info)', display: 'flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                      <div style={{ width: '8px', height: '8px', backgroundColor: 'var(--info)', borderRadius: '50%', animation: 'pulse 2s infinite' }}></div>
                       {onlineNow}
                     </div>
-                    <div style={{ fontSize: '0.75rem', color: '#3b82f6' }}>Online Agora</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--info)' }}>Online Agora</div>
                   </div>
                   <div style={{ textAlign: 'center', backgroundColor: 'var(--bg-card)', padding: '10px 20px', borderRadius: '8px' }}>
                     <div style={{ fontSize: '1.2rem', fontWeight: 'bold' }}>{hoje}</div>
@@ -4150,12 +3964,10 @@ export default function AdminDashboard() {
 
       {/* ── Tab: Alertas da IA ────────────────────────────────────────────── */}
       {tab === 'alertas' && (
-        <div className="card" style={{ padding: '0' }}>
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <ShieldAlert size={20} color="var(--error)" /> Alertas da Inteligência Artificial
-            </h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginTop: '4px' }}>Tarefas reprovadas ou ignoradas pelos funcionários, e o que a equipe registrou fora da rotina</p>
+        <div className="card fc-aud">
+          <div className="fc-aud-cab" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+            <h3>Reprovações e registros da equipe</h3>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', margin: 0 }}>Fotos que a IA reprovou e o que a equipe registrou fora da rotina.</p>
           </div>
 
           {/* ── O que a equipe registrou por conta própria ────────────────────
@@ -4163,102 +3975,89 @@ export default function AdminDashboard() {
               alguém parou o serviço para avisar de um problema, e isso costuma
               ser mais urgente do que uma foto que saiu torta. */}
           {ocorrencias.length > 0 && (
-            <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', borderBottom: '1px solid var(--border-color)' }}>
+            <div style={{ padding: '4px 8px 12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <span className="fc-olho-rot" style={{ padding: '6px 6px 0' }}>Registrado pela equipe</span>
               {ocorrencias.map(o => (
-                <div key={`oc-${o.id}`} style={{
-                  padding: '16px', borderRadius: '12px',
-                  backgroundColor: o.tipo === 'descarte' ? 'rgba(15, 118, 110, 0.06)' : 'rgba(245, 158, 11, 0.07)',
-                  border: `1px solid ${o.tipo === 'descarte' ? 'rgba(15, 118, 110, 0.3)' : 'rgba(245, 158, 11, 0.35)'}`,
-                }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
-                    <div style={{ flex: 1, minWidth: '200px' }}>
-                      <strong style={{ display: 'block', fontSize: '0.95rem', marginBottom: '2px' }}>
-                        {o.tipo === 'descarte' ? '📉 Descarte' : '🚨 Ocorrência'} · {o.employee_name}
-                      </strong>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                        {new Date(o.created_at).toLocaleString('pt-BR')}
-                      </span>
-
-                      {o.tipo === 'descarte' && (
-                        <p style={{ margin: '8px 0 0 0', fontSize: '0.88rem' }}>
-                          <strong>{o.item}</strong>
-                          {(o.quantidade || o.unidade) && <> — {[o.quantidade, o.unidade].filter(Boolean).join(' ')}</>}
-                          {o.motivo && <> · {o.motivo}</>}
-                          {o.valor_estimado != null && <> · <strong>R$ {Number(o.valor_estimado).toFixed(2)}</strong></>}
-                        </p>
-                      )}
-                      {o.tipo === 'descarte' && o.firehub_status && (
-                        <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '0.75rem', color: o.firehub_status === 'enviado' ? '#0f766e' : '#b45309' }}>
-                          {o.firehub_status === 'enviado'
-                            ? '✓ Lançado como perda no FireHub'
-                            : '⚠️ Ainda não chegou ao FireHub — vai de novo junto com o próximo descarte'}
-                        </span>
-                      )}
-                      {o.descricao && (
-                        <p style={{ margin: '8px 0 0 0', fontSize: '0.88rem', color: 'var(--text-main)' }}>{o.descricao}</p>
-                      )}
+                <div key={`oc-${o.id}`} className="fc-alerta" style={{ '--c': o.tipo === 'descarte' ? '#0F766E' : '#D97706' }}>
+                  <div style={{ flex: 1, minWidth: '200px' }}>
+                    <div className="fc-alerta-t">
+                      <span className="fc-tag-p" style={{ color: 'var(--c)', borderColor: 'currentColor' }}>{o.tipo === 'descarte' ? 'Descarte' : 'Ocorrência'}</span>
+                      {o.employee_name}
                     </div>
-                    {o.photo && (
-                      <img
-                        src={o.photo}
-                        alt="Foto do registro"
-                        onClick={() => window.open(o.photo, '_blank')}
-                        style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border-color)', cursor: 'pointer', flexShrink: 0 }}
-                      />
+                    <span className="fc-hora">{new Date(o.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+
+                    {o.tipo === 'descarte' && (
+                      <p style={{ margin: '8px 0 0 0', fontSize: '0.88rem' }}>
+                        <strong>{o.item}</strong>
+                        {(o.quantidade || o.unidade) && <> — {[o.quantidade, o.unidade].filter(Boolean).join(' ')}</>}
+                        {o.motivo && <> · {o.motivo}</>}
+                        {o.valor_estimado != null && <> · <strong>R$ {Number(o.valor_estimado).toFixed(2).replace('.', ',')}</strong></>}
+                      </p>
+                    )}
+                    {o.tipo === 'descarte' && o.firehub_status && (
+                      <span style={{ display: 'inline-block', marginTop: '6px', fontSize: '0.75rem', color: o.firehub_status === 'enviado' ? '#0f766e' : '#b45309' }}>
+                        {o.firehub_status === 'enviado'
+                          ? 'Lançado como perda no FireHub'
+                          : 'Ainda não chegou ao FireHub — vai de novo junto com o próximo descarte'}
+                      </span>
+                    )}
+                    {o.descricao && (
+                      <p style={{ margin: '8px 0 0 0', fontSize: '0.88rem', color: 'var(--text-main)' }}>{o.descricao}</p>
                     )}
                   </div>
+                  {o.photo && (
+                    <img
+                      src={o.photo}
+                      alt="Foto do registro"
+                      onClick={() => window.open(o.photo, '_blank')}
+                      style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '12px', cursor: 'pointer', flexShrink: 0 }}
+                    />
+                  )}
                 </div>
               ))}
             </div>
           )}
 
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {submissions.some(s => Object.values(s.feedback_info || {}).some(f => f.status === 'warning' || f.status === 'error')) ? (
-              submissions.map(s => {
-                const alerts = Object.entries(s.feedback_info || {}).filter(([id, f]) => f.status === 'warning' || f.status === 'error');
-                if (alerts.length === 0) return null;
-                
-                return alerts.map(([taskId, feedback]) => {
-                  // As chaves de feedback_info chegam como string (chave de JSON),
-                  // mas os ids das tarefas são números — sem coerção o find nunca
-                  // casava e todo alerta virava "Tarefa Desconhecida".
-                  const task = s.tasks.find(t => String(t.id) === String(taskId));
-                  return (
-                    <div key={`${s.id}-${taskId}`} style={{ 
-                      padding: '16px', 
-                      backgroundColor: s.resolved ? 'rgba(16, 185, 129, 0.05)' : 'rgba(255,23,68,0.05)', 
-                      borderRadius: '10px', 
-                      border: s.resolved ? '1px solid rgba(16, 185, 129, 0.2)' : '1px solid rgba(255,23,68,0.2)',
-                      opacity: s.resolved ? 0.8 : 1
-                    }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                          {s.resolved ? <CheckCircle size={18} color="var(--success)" /> : <AlertCircle size={18} color="var(--error)" />}
-                          <span style={{ fontWeight: 'bold', fontSize: '0.95rem', color: s.resolved ? 'var(--success)' : 'white' }}>
-                            {task?.text || 'Tarefa Desconhecida'} {s.resolved && '(Concluída)'}
+          <div style={{ padding: '4px 8px 8px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {submissions.some(s => Object.values(s.feedback_info || {}).some(f => f?.status === 'warning' || f?.status === 'error')) ? (
+              <>
+                <span className="fc-olho-rot" style={{ padding: '6px 6px 0' }}>Reprovado pela IA</span>
+                {submissions.map(s => {
+                  const alerts = Object.entries(s.feedback_info || {}).filter(([, f]) => f?.status === 'warning' || f?.status === 'error');
+                  if (alerts.length === 0) return null;
+
+                  return alerts.map(([taskId, feedback]) => {
+                    // As chaves de feedback_info chegam como string (chave de JSON),
+                    // mas os ids das tarefas são números — sem coerção o find nunca
+                    // casava e todo alerta virava "Tarefa Desconhecida".
+                    const task = (s.tasks || []).find(t => String(t.id) === String(taskId));
+                    return (
+                      <div key={`${s.id}-${taskId}`} className="fc-alerta" style={{ '--c': s.resolved ? 'var(--ok)' : 'var(--bad)', opacity: s.resolved ? 0.75 : 1 }}>
+                        <div style={{ flex: 1, minWidth: '220px' }}>
+                          <div className="fc-alerta-t">
+                            {s.resolved ? <CheckCircle size={16} color="var(--ok)" /> : <AlertCircle size={16} color="var(--bad)" />}
+                            {task?.text || 'Tarefa'}
+                          </div>
+                          <span className="fc-hora">
+                            {new Date(s.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · {s.employee_name}
+                            {s.resolved ? ` · ${textoDaBaixa(s)}` : ''}
                           </span>
+                          <p className="fc-alerta-ia">
+                            <b>A IA viu:</b> {feedback?.message || feedback?.mensagem || 'Foto fora do padrão.'}
+                          </p>
                         </div>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{new Date(s.created_at).toLocaleTimeString('pt-BR')}</span>
-                      </div>
-                      <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginBottom: '8px' }}>
-                        👤 Funcionário: <strong style={{ color: 'var(--text-main)' }}>{s.employee_name}</strong> · Loja: {s.store}
-                      </p>
-                      <p style={{ color: s.resolved ? 'var(--text-muted)' : '#FFA000', fontSize: '0.85rem', backgroundColor: 'rgba(255,160,0,0.08)', padding: '8px 12px', borderRadius: '6px' }}>
-                        🤖 IA: "{feedback.message}"
-                      </p>
-                      <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
-                        <button className="btn-secondary" style={{ flex: 1, padding: '12px', fontSize: '0.85rem' }} onClick={() => abrirDetalheSubmissao(s)}>
-                          {s.resolved ? 'Ver Evidência Salva' : 'Analisar Evidência e Resolver'}
+                        <button className={s.resolved ? 'fc-mini-btn' : 'fc-pilula'} style={{ alignSelf: 'center' }} onClick={() => abrirDetalheSubmissao(s)}>
+                          {s.resolved ? 'Ver evidência' : <>Conferir e resolver <i><ArrowUpRight size={15} /></i></>}
                         </button>
                       </div>
-                    </div>
-                  );
-                });
-              })
+                    );
+                  });
+                })}
+              </>
             ) : (
-              <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-                <Activity size={48} style={{ marginBottom: '16px', opacity: 0.2 }} />
-                <p>Nenhum alerta crítico da IA no momento.</p>
+              <div className="fc-vazio">
+                <CheckCircle size={36} color="var(--ok)" style={{ marginBottom: '10px' }} />
+                <p>Nenhuma foto reprovada pela IA no período.</p>
               </div>
             )}
           </div>
@@ -4273,225 +4072,167 @@ export default function AdminDashboard() {
         </div>
       )}
       {/* ── Tab: Gerenciar Checklists ──────────────────────────────────── */}
-      {tab === 'checklists' && !(userProfile?.cobranca_firehub && userProfile?.checklists_active === false) && (
-        <div className="card" style={{ padding: '0' }}>
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-              <ClipboardList size={20} color="var(--primary)" /> Status dos Checklists (Hoje)
-            </h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              {(checklists || []).length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextVal = !checklistSortAlphabetical;
-                    setChecklistSortAlphabetical(nextVal);
-                    try {
-                      localStorage.setItem('firecheck_admin_sort_alphabetical', String(nextVal));
-                    } catch (e) {}
-                  }}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '8px 14px',
-                    fontSize: '0.82rem',
-                    fontWeight: '600',
-                    borderRadius: '8px',
-                    border: checklistSortAlphabetical ? '1px solid var(--primary)' : '1px solid var(--border-color)',
-                    backgroundColor: checklistSortAlphabetical ? 'rgba(255, 69, 0, 0.08)' : 'var(--bg-color)',
-                    color: checklistSortAlphabetical ? 'var(--primary)' : 'var(--text-muted)',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s ease',
-                  }}
-                  title={checklistSortAlphabetical ? "Ordenação alfabética ativa (clique para voltar à ordem padrão)" : "Ordenar por ordem alfabética (A-Z)"}
-                >
-                  <ArrowDownAZ size={15} />
-                  {checklistSortAlphabetical ? 'Ordem Alfabética (A-Z)' : 'Ordenar por ordem alfabética'}
-                </button>
-              )}
-              <button className="btn" style={{ padding: '8px 16px', fontSize: '0.9rem' }} onClick={() => navigate('/admin/creator')}>
-                <Plus size={16} /> Novo Checklist
-              </button>
-            </div>
-          </div>
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-            {(checklists || []).length > 0 ? (
-              <>
-                <div>
-                  <h4 style={{ color: 'var(--text-muted)', marginBottom: '12px', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Clock size={16} /> ⏳ Pendentes de Execução
-                  </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {sortedAdminChecklists.filter(cl => !cl.completedToday).map(cl => (
-                      <div key={cl.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', backgroundColor: 'var(--bg-color)', borderRadius: '10px', gap: '12px', flexWrap: 'wrap', borderLeft: '4px solid var(--error)' }}>
-                        <div style={{ flex: 1, minWidth: '200px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-                            <h4 style={{ fontSize: '1rem', margin: 0 }}>{cl.title}</h4>
-                            <span style={{ padding: '2px 8px', borderRadius: '20px', fontSize: '0.7rem', fontWeight: 'bold', backgroundColor: 'rgba(255,23,68,0.1)', color: 'var(--error)' }}>
-                              Pendente
-                            </span>
-                          </div>
-                          <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '4px' }}>
-                            📋 {cl.tasks?.length || 0} tarefas &nbsp;·&nbsp; <CalendarClock size={12} style={{ verticalAlign: 'middle' }} /> {RECURRENCE_LABEL[cl.recurrence] || 'Único'}
-                          </p>
-                        </div>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                            onClick={() => navigate(`/execucao/${cl.id}?preview=true`)}>
-                            <Eye size={15} /> Visualizar
-                          </button>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                            onClick={() => navigate(`/admin/creator/${cl.id}`)}>
-                            <Edit2 size={15} /> Editar
-                          </button>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--error)', borderColor: 'rgba(255,23,68,0.2)' }}
-                            onClick={() => handleDeleteChecklist(cl.id, cl.title)}>
-                            <Trash2 size={15} /> Excluir
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                    {sortedAdminChecklists.filter(cl => !cl.completedToday).length === 0 && (
-                      <p style={{ color: 'var(--success)', fontSize: '0.85rem', padding: '12px', backgroundColor: 'rgba(0,200,83,0.1)', borderRadius: '8px' }}>🎉 Todos os checklists pendentes já foram executados hoje!</p>
-                    )}
-                  </div>
+      {tab === 'checklists' && !(userProfile?.cobranca_firehub && userProfile?.checklists_active === false) && (() => {
+        // Aba Checklists (visual de 21/11/2026): resumo do dia, filtro em pílulas e
+        // uma linha por checklist com status e ações em ícone.
+        const todos = sortedAdminChecklists || [];
+        const feitos = todos.filter(cl => cl.completedToday);
+        const pendentes = todos.filter(cl => !cl.completedToday);
+        const pctHoje = todos.length ? Math.round((feitos.length / todos.length) * 100) : 0;
+        const lista = filtroChecklists === 'feitos' ? feitos : filtroChecklists === 'pendentes' ? pendentes : todos;
+        return (
+          <>
+            {todos.length > 0 && (
+              <div className="fc-resumo card">
+                <div><span className="fc-olho-rot">Checklists ativos</span><strong className="mono">{todos.length}</strong></div>
+                <div><span className="fc-olho-rot">Feitos hoje</span><strong className="mono" style={{ color: 'var(--ok)' }}>{feitos.length}</strong></div>
+                <div><span className="fc-olho-rot">Faltam hoje</span><strong className="mono" style={{ color: pendentes.length ? '#D97706' : 'var(--text-main)' }}>{pendentes.length}</strong></div>
+                <div className="fc-resumo-barra">
+                  <span className="fc-olho-rot">Andamento do dia <b className="mono" style={{ marginLeft: 'auto', color: 'var(--text-main)', letterSpacing: 0 }}>{pctHoje}%</b></span>
+                  <BarraLuz pct={pctHoje} cor={pctHoje === 100 ? 'var(--ok)' : 'var(--primary)'} corre={pctHoje < 100} />
                 </div>
-
-                <div>
-                  <h4 style={{ color: 'var(--success)', marginBottom: '12px', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <CheckCircle size={16} /> ✅ Concluídos
-                  </h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {sortedAdminChecklists.filter(cl => cl.completedToday).map(cl => (
-                      <div key={cl.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', backgroundColor: 'var(--bg-color)', borderRadius: '10px', gap: '12px', flexWrap: 'wrap', borderLeft: '4px solid var(--success)', opacity: 0.8 }}>
-                        <div style={{ flex: 1, minWidth: '200px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-                            <h4 style={{ fontSize: '1rem', margin: 0, textDecoration: 'line-through' }}>{cl.title}</h4>
-                            <span style={{ padding: '2px 8px', borderRadius: '20px', fontSize: '0.7rem', fontWeight: 'bold', backgroundColor: 'rgba(0,200,83,0.1)', color: 'var(--success)' }}>
-                              Concluído por {cl.completedBy || 'Sistema'}
-                            </span>
-                          </div>
-                          <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginBottom: '4px' }}>
-                            📋 {cl.tasks?.length || 0} tarefas &nbsp;·&nbsp; <CalendarClock size={12} style={{ verticalAlign: 'middle' }} /> {RECURRENCE_LABEL[cl.recurrence] || 'Único'}
-                          </p>
-                        </div>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                            onClick={() => navigate(`/execucao/${cl.id}?preview=true`)}>
-                            <Eye size={15} /> Visualizar
-                          </button>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                            onClick={() => navigate(`/admin/creator/${cl.id}`)}>
-                            <Edit2 size={15} /> Editar
-                          </button>
-                          <button className="btn-secondary" style={{ padding: '8px 14px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--error)', borderColor: 'rgba(255,23,68,0.2)' }}
-                            onClick={() => handleDeleteChecklist(cl.id, cl.title)}>
-                            <Trash2 size={15} /> Excluir
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                    {sortedAdminChecklists.filter(cl => cl.completedToday).length === 0 && (
-                      <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', padding: '12px' }}>Nenhum checklist foi concluído hoje ainda.</p>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-                <ClipboardList size={48} style={{ marginBottom: '16px', opacity: 0.3 }} />
-                <p>Nenhum checklist encontrado para esta loja.</p>
-                <button className="btn-secondary" style={{ marginTop: '16px' }} onClick={() => navigate('/admin/creator')}>Criar meu primeiro checklist</button>
               </div>
             )}
-          </div>
-        </div>
-      )}
 
-      {/* ── Tab: Frota e Veículos ────────────────────────────────────────── */}
-      {tab === 'vehicles' && (
-        <div className="card" style={{ padding: '0' }}>
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Car size={20} color="var(--primary)" /> Gerenciamento de Frota e Veículos
-            </h3>
-            {/* Funcionário consulta a frota para escolher o veículo na vistoria,
-                mas não a administra — mesma trava já usada na aba de compras. */}
-            {!isFuncionario && (
-              <button className="btn" style={{ padding: '8px 16px', fontSize: '0.9rem' }} onClick={() => {
-                setEditingVehicle(null);
-                setNewVehicle({ plate: '', model: '', brand: '', color: '', year: '', currentKm: '', photoUrl: '', status: 'ativo', employeeId: '', tasks: [], scheduleType: 'manual', scheduleData: null });
-                setShowVehicleModal(true);
-              }}>
-                <Plus size={16} /> Cadastrar Veículo
-              </button>
-            )}
-          </div>
-          <div style={{ padding: '24px' }}>
-            {vehicles.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
-                {vehicles.map(v => (
-                  <div key={v.id} className="card" style={{ padding: '20px', backgroundColor: 'var(--bg-color)', border: '1px solid var(--border-color)' }}>
-                    <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-                      <div style={{ width: '80px', height: '80px', borderRadius: '8px', overflow: 'hidden', backgroundColor: 'rgba(255, 69, 0, 0.05)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {v.photo_url ? (
-                          <img src={v.photo_url} alt={v.model} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          <Car size={36} color="var(--text-muted)" />
-                        )}
+            <div className="card fc-aud">
+              <div className="fc-aud-cab">
+                <div className="fc-seg" role="tablist" aria-label="Filtrar checklists">
+                  {[['pendentes', `Faltam hoje`, pendentes.length], ['feitos', 'Feitos hoje', feitos.length], ['todos', 'Todos', todos.length]].map(([chave, nome, n]) => (
+                    <button key={chave} role="tab" aria-selected={filtroChecklists === chave} className={filtroChecklists === chave ? 'on' : ''} onClick={() => setFiltroChecklists(chave)}>
+                      {nome} <span className="mono">{n}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="fc-filtros">
+                  {todos.length > 1 && (
+                    <button
+                      type="button"
+                      className={`fc-mini-btn${checklistSortAlphabetical ? ' on' : ''}`}
+                      onClick={() => {
+                        const nextVal = !checklistSortAlphabetical;
+                        setChecklistSortAlphabetical(nextVal);
+                        try { localStorage.setItem('firecheck_admin_sort_alphabetical', String(nextVal)); } catch (e) { /* sem armazenamento: vale só nesta visita */ }
+                      }}
+                      title={checklistSortAlphabetical ? 'Ordem alfabética ativa (clique para voltar à ordem padrão)' : 'Ordenar de A a Z'}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 13px' }}
+                    >
+                      <ArrowDownAZ size={14} /> {checklistSortAlphabetical ? 'A a Z' : 'Ordenar A a Z'}
+                    </button>
+                  )}
+                  <button className="fc-pilula" onClick={() => navigate('/admin/creator')}>Novo checklist <i><Plus size={15} /></i></button>
+                </div>
+              </div>
+
+              {todos.length === 0 ? (
+                <div className="fc-vazio">
+                  <ClipboardList size={36} style={{ marginBottom: '10px', opacity: 0.35 }} />
+                  <p style={{ marginBottom: '14px' }}>Nenhum checklist criado nesta loja ainda.</p>
+                  <button className="fc-pilula" style={{ alignSelf: 'center', margin: '0 auto' }} onClick={() => navigate('/admin/creator')}>Criar meu primeiro checklist <i><Plus size={15} /></i></button>
+                </div>
+              ) : lista.length === 0 ? (
+                <div className="fc-vazio">
+                  {filtroChecklists === 'pendentes'
+                    ? <><CheckCircle size={32} color="var(--ok)" style={{ marginBottom: '8px' }} /><p>Todos os checklists de hoje já foram feitos.</p></>
+                    : <p>Nenhum checklist foi feito hoje ainda.</p>}
+                </div>
+              ) : (
+                <div>
+                  {lista.map(cl => (
+                    <div key={cl.id} className="fc-cl">
+                      <span className="fc-av" style={cl.completedToday ? { color: 'var(--ok)' } : undefined}>
+                        {cl.completedToday ? <CheckCircle size={18} /> : <ClipboardList size={18} />}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="fc-t">{cl.title}</div>
+                        <div className="fc-m">{cl.tasks?.length || 0} tarefa{(cl.tasks?.length || 0) === 1 ? '' : 's'} · {RECURRENCE_LABEL[cl.recurrence] || 'Único'}</div>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <h4 style={{ margin: '0 0 4px 0', fontSize: '1.1rem', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                          {v.brand} {v.model}
-                        </h4>
-                        <span className="badge" style={{ backgroundColor: 'var(--primary)', color: 'white', padding: '2px 8px', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                          {v.plate}
-                        </span>
-                        <p style={{ margin: '6px 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                          📟 KM Atual: <strong>{v.current_km ? Number(v.current_km).toLocaleString('pt-BR') : '0'} km</strong>
-                        </p>
-                        <p style={{ margin: '4px 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                          👤 Motorista: <strong>{v.employee_name || 'Sem motorista vinculado'}</strong>
-                        </p>
+                      <span className="fc-selo-cel">
+                        {cl.completedToday
+                          ? <span className="fc-selo" style={{ '--c': 'var(--ok)' }}><i /><span>Feito hoje<small>por {cl.completedBy || 'equipe'}</small></span></span>
+                          : <span className="fc-selo" style={{ '--c': '#D97706' }}><i /><span>Falta fazer hoje</span></span>}
+                      </span>
+                      <div className="fc-ico-acoes">
+                        <button className="fc-ico" title="Ver como o funcionário vê" aria-label={`Visualizar ${cl.title}`} onClick={() => navigate(`/execucao/${cl.id}?preview=true`)}><Eye size={16} /></button>
+                        <button className="fc-ico" title="Editar" aria-label={`Editar ${cl.title}`} onClick={() => navigate(`/admin/creator/${cl.id}`)}><Edit2 size={16} /></button>
+                        <button className="fc-ico perigo" title="Excluir" aria-label={`Excluir ${cl.title}`} onClick={() => handleDeleteChecklist(cl.id, cl.title)}><Trash2 size={16} /></button>
                       </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        );
+      })()}
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--border-color)' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 'bold', color: v.status === 'ativo' ? 'var(--success)' : 'var(--error)' }}>
-                        ● {v.status === 'ativo' ? 'Ativo na Frota' : 'Inativo / Manutenção'}
-                      </span>
-                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+      {/* ── Tab: Frota e Veículos ────────────────────────────────────────── */}
+      {tab === 'vehicles' && (() => {
+        // Frota (visual de 21/11/2026): cartões com a foto em destaque, placa no
+        // formato de placa, km e motorista em linhas de dado, ações em pílula.
+        const abrirCadastro = () => {
+          setEditingVehicle(null);
+          setNewVehicle({ plate: '', model: '', brand: '', color: '', year: '', currentKm: '', photoUrl: '', status: 'ativo', employeeId: '', tasks: [], scheduleType: 'manual', scheduleData: null });
+          setShowVehicleModal(true);
+        };
+        const ativos = vehicles.filter(v => v.status === 'ativo').length;
+        return (
+          <>
+            <div className="fc-barra-ferr">
+              {vehicles.length > 0 && (
+                <span className="fc-olho-rot" style={{ letterSpacing: '.06em' }}>
+                  <span className="mono" style={{ color: 'var(--text-main)' }}>{vehicles.length}</span> veículo{vehicles.length === 1 ? '' : 's'} ·
+                  <span className="mono" style={{ color: 'var(--ok)' }}>{ativos}</span> ativo{ativos === 1 ? '' : 's'}
+                </span>
+              )}
+              {/* Funcionário consulta a frota para escolher o veículo na vistoria,
+                  mas não a administra — mesma trava já usada na aba de compras. */}
+              {!isFuncionario && (
+                <button className="fc-pilula" style={{ marginLeft: 'auto' }} onClick={abrirCadastro}>Cadastrar veículo <i><Plus size={15} /></i></button>
+              )}
+            </div>
+
+            {vehicles.length > 0 ? (
+              <div className="fc-frota">
+                {vehicles.map(v => (
+                  <div key={v.id} className="card fc-veic">
+                    <div className="fc-veic-foto">
+                      {v.photo_url ? <img src={v.photo_url} alt={v.model} /> : <Car size={40} color="var(--text-muted)" />}
+                      <span className="fc-selo fc-veic-st" style={{ '--c': v.status === 'ativo' ? 'var(--ok)' : 'var(--bad)' }}><i /><span>{v.status === 'ativo' ? 'Ativo' : 'Em manutenção'}</span></span>
+                    </div>
+                    <div className="fc-veic-corpo">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', justifyContent: 'space-between' }}>
+                        <h4 className="fc-veic-nome">{v.brand} {v.model}</h4>
+                        <span className="fc-placa mono">{v.plate}</span>
+                      </div>
+                      <div className="fc-veic-dados">
+                        <div><span className="fc-olho-rot">Km atual</span><b className="mono">{v.current_km ? Number(v.current_km).toLocaleString('pt-BR') : '0'}</b></div>
+                        <div><span className="fc-olho-rot">Motorista</span><b>{v.employee_name || 'Sem motorista'}</b></div>
+                      </div>
+                      <div className="fc-veic-acoes">
                         {v.status === 'ativo' && v.employee_id && (
-                          <button className="btn" style={{ padding: '6px 12px', fontSize: '0.8rem', backgroundColor: 'var(--primary)', color: 'white', border: 'none', display: 'flex', alignItems: 'center', gap: '4px' }} onClick={() => handleSolicitVehicleChecklist(v.id)}>
-                            🚀 Solicitar
-                          </button>
+                          <button className="fc-pilula" onClick={() => handleSolicitVehicleChecklist(v.id)}>Pedir vistoria <i><ArrowUpRight size={15} /></i></button>
                         )}
                         {!isFuncionario && (<>
-                        <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem' }} onClick={() => {
-                          setEditingVehicle(v);
-                          setNewVehicle({
-                            id: v.id,
-                            plate: v.plate,
-                            model: v.model, 
-                            brand: v.brand, 
-                            color: v.color || '', 
-                            year: v.year || '', 
-                            currentKm: v.current_km || '', 
-                            photoUrl: v.photo_url || '', 
-                            status: v.status || 'ativo',
-                            employeeId: v.employee_id || '',
-                            tasks: v.tasks || [],
-                            scheduleType: v.schedule_type || 'manual',
-                            scheduleData: v.schedule_data || null
-                          });
-                          setShowVehicleModal(true);
-                        }}>
-                          Editar
-                        </button>
-                        <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.8rem', color: 'var(--error)', borderColor: 'rgba(255,23,68,0.2)' }} onClick={() => handleDeleteVehicle(v.id)}>
-                          Excluir
-                        </button>
+                          <button className="fc-ico" title="Editar" aria-label={`Editar ${v.plate}`} style={{ marginLeft: 'auto' }} onClick={() => {
+                            setEditingVehicle(v);
+                            setNewVehicle({
+                              id: v.id,
+                              plate: v.plate,
+                              model: v.model,
+                              brand: v.brand,
+                              color: v.color || '',
+                              year: v.year || '',
+                              currentKm: v.current_km || '',
+                              photoUrl: v.photo_url || '',
+                              status: v.status || 'ativo',
+                              employeeId: v.employee_id || '',
+                              tasks: v.tasks || [],
+                              scheduleType: v.schedule_type || 'manual',
+                              scheduleData: v.schedule_data || null
+                            });
+                            setShowVehicleModal(true);
+                          }}><Edit2 size={15} /></button>
+                          <button className="fc-ico perigo" title="Excluir" aria-label={`Excluir ${v.plate}`} onClick={() => handleDeleteVehicle(v.id)}><Trash2 size={15} /></button>
                         </>)}
                       </div>
                     </div>
@@ -4499,21 +4240,15 @@ export default function AdminDashboard() {
                 ))}
               </div>
             ) : (
-              <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-                <Car size={48} style={{ marginBottom: '16px', opacity: 0.3 }} />
-                <p>Nenhum veículo cadastrado na frota desta loja.</p>
-                <button className="btn-secondary" style={{ marginTop: '16px' }} onClick={() => {
-                  setEditingVehicle(null);
-                  setNewVehicle({ plate: '', model: '', brand: '', color: '', year: '', currentKm: '', photoUrl: '', status: 'ativo', employeeId: '', tasks: [], scheduleType: 'manual', scheduleData: null });
-                  setShowVehicleModal(true);
-                }}>
-                  Cadastrar Primeiro Veículo
-                </button>
+              <div className="card fc-vazio">
+                <Car size={36} style={{ marginBottom: '10px', opacity: 0.35 }} />
+                <p style={{ marginBottom: '14px' }}>Nenhum veículo cadastrado na frota desta loja.</p>
+                {!isFuncionario && <button className="fc-pilula" style={{ margin: '0 auto' }} onClick={abrirCadastro}>Cadastrar o primeiro veículo <i><Plus size={15} /></i></button>}
               </div>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        );
+      })()}
 
       {showVehicleModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99999, padding: '20px', pointerEvents: 'auto', backdropFilter: 'blur(5px)' }}>
@@ -4565,11 +4300,11 @@ export default function AdminDashboard() {
                 </div>
 
                 <div>
-                  <label className="input-label">👤 Motorista Vinculado (Equipe)</label>
+                  <label className="input-label">Motorista Vinculado (Equipe)</label>
                   <select className="input-field" value={newVehicle.employeeId} onChange={e => setNewVehicle({ ...newVehicle, employeeId: e.target.value })}>
                     <option value="">Nenhum — Apenas livre demanda</option>
                     {team.filter(m => m.role === 'funcionario' || m.role === 'gestor' || m.role === 'admin' || m.role === 'master').map(m => (
-                      <option key={m.id} value={m.id}>👤 {m.name} ({m.email})</option>
+                      <option key={m.id} value={m.id}>{m.name} ({m.email})</option>
                     ))}
                   </select>
                 </div>
@@ -4578,8 +4313,8 @@ export default function AdminDashboard() {
                   <div>
                     <label className="input-label">Status do Veículo</label>
                     <select className="input-field" value={newVehicle.status} onChange={e => setNewVehicle({ ...newVehicle, status: e.target.value })}>
-                      <option value="ativo">🟢 Ativo na Frota</option>
-                      <option value="manutencao">🟡 Em Manutenção / Inativo</option>
+                      <option value="ativo">Ativo na Frota</option>
+                      <option value="manutencao">Em Manutenção / Inativo</option>
                     </select>
                   </div>
                   <div>
@@ -4595,7 +4330,7 @@ export default function AdminDashboard() {
                 )}
 
                 {/* Agendamento de Vistorias */}
-                <h4 style={{ margin: '16px 0 8px 0', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px', color: 'var(--primary)' }}>📅 Programação do Checklist</h4>
+                <h4 style={{ margin: '16px 0 8px 0', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px', color: 'var(--primary)' }}>Programação do Checklist</h4>
                 <div>
                   <label className="input-label">Recorrência / Agendamento</label>
                   <select className="input-field" value={newVehicle.scheduleType} onChange={e => {
@@ -4605,10 +4340,10 @@ export default function AdminDashboard() {
                     if (type === 'specific_dates') initialData = [];
                     setNewVehicle({ ...newVehicle, scheduleType: type, scheduleData: initialData });
                   }}>
-                    <option value="manual">🚀 Sob Demanda (Manual/Livre)</option>
-                    <option value="daily">📅 Diário (Todos os dias)</option>
-                    <option value="weekdays">🗓️ Dias da Semana Específicos</option>
-                    <option value="specific_dates">📆 Datas Recorrentes / Agendadas</option>
+                    <option value="manual">Sob Demanda (Manual/Livre)</option>
+                    <option value="daily">Diário (Todos os dias)</option>
+                    <option value="weekdays">Dias da Semana Específicos</option>
+                    <option value="specific_dates">Datas Recorrentes / Agendadas</option>
                   </select>
                 </div>
 
@@ -4620,7 +4355,7 @@ export default function AdminDashboard() {
                         const currentDays = Array.isArray(newVehicle.scheduleData) ? newVehicle.scheduleData : [];
                         const isChecked = currentDays.includes(index);
                         return (
-                          <label key={index} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px', border: isChecked ? '1px solid var(--primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', backgroundColor: isChecked ? 'rgba(255,77,0,0.1)' : 'transparent', fontSize: '0.85rem' }}>
+                          <label key={index} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 10px', border: isChecked ? '1px solid var(--primary)' : '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', backgroundColor: isChecked ? 'rgb(var(--primary-rgb) / 0.1)' : 'transparent', fontSize: '0.85rem' }}>
                             <input type="checkbox" checked={isChecked} style={{ display: 'none' }} onChange={() => {
                               const nextDays = isChecked ? currentDays.filter(d => d !== index) : [...currentDays, index];
                               setNewVehicle({ ...newVehicle, scheduleData: nextDays });
@@ -4648,7 +4383,7 @@ export default function AdminDashboard() {
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px', maxHeight: '100px', overflowY: 'auto' }}>
                       {(Array.isArray(newVehicle.scheduleData) ? newVehicle.scheduleData : []).map(dt => (
-                        <span key={dt} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', backgroundColor: 'var(--bg-color)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '0.8rem' }}>
+                        <span key={dt} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', backgroundColor: 'var(--bg-inset)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '0.8rem' }}>
                           {new Date(dt + 'T00:00:00').toLocaleDateString('pt-BR')}
                           <button style={{ background: 'none', border: 'none', color: 'var(--error)', cursor: 'pointer', fontSize: '0.9rem', padding: 0 }} onClick={() => {
                             setNewVehicle({ ...newVehicle, scheduleData: newVehicle.scheduleData.filter(d => d !== dt) });
@@ -4663,11 +4398,11 @@ export default function AdminDashboard() {
               {/* COLUNA DIREITA: Critérios de Checklist */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderLeft: '1px solid var(--border-color)', paddingLeft: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '6px' }}>
-                  <h4 style={{ margin: 0, color: 'var(--primary)' }}>📋 Critérios de Checklist</h4>
+                  <h4 style={{ margin: 0, color: 'var(--primary)' }}>Critérios de Checklist</h4>
                   
                   {vehicles.filter(v => v.id !== newVehicle.id && v.tasks && v.tasks.length > 0).length > 0 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <select style={{ fontSize: '0.78rem', padding: '4px', backgroundColor: 'var(--bg-color)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} onChange={e => {
+                      <select style={{ fontSize: '0.78rem', padding: '4px', backgroundColor: 'var(--bg-inset)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} onChange={e => {
                         const val = e.target.value;
                         if (!val) return;
                         const source = vehicles.find(v => v.id === parseInt(val));
@@ -4689,7 +4424,7 @@ export default function AdminDashboard() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '420px', overflowY: 'auto', paddingRight: '8px' }}>
                   {(newVehicle.tasks || []).map((t, index) => (
-                    <div key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', backgroundColor: 'var(--bg-color)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                    <div key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', backgroundColor: 'var(--bg-inset)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                         <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 'bold' }}>#{index + 1}</span>
                         <input type="text" className="input-field" style={{ flex: 1, padding: '6px 10px', fontSize: '0.85rem' }} placeholder="Descreva o que verificar (ex: Nível do óleo)..." value={t.text} onChange={e => {
@@ -4751,7 +4486,7 @@ export default function AdminDashboard() {
                     };
                     setNewVehicle({ ...newVehicle, tasks: [...(newVehicle.tasks || []), newTask] });
                   }}>
-                    ➕ Adicionar Item ao Checklist
+                    Adicionar Item ao Checklist
                   </button>
                 </div>
               </div>
@@ -4769,173 +4504,141 @@ export default function AdminDashboard() {
 
       {/* ── Tab: Gestão de Equipe / Clientes ───────────────────────────── */}
       {tab === 'equipe' && (
-        <div className="card" style={{ padding: '0' }}>
-          <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Users size={20} color="var(--primary)" /> {isMaster ? 'Contas de Clientes (Donos de Loja)' : 'Equipe da Loja'}
-              </h3>
-              {!isFuncionario && (
-                <button className="btn" style={{ padding: '8px 16px', fontSize: '0.9rem' }} onClick={() => {
-                  setNewUser({ name: '', email: '', password: '', role: isMaster ? 'admin' : 'funcionario', store: isMaster ? '' : userProfile?.store, plan: 'mensal' });
-                  setShowUserModal(true);
-                }}>
-                  <UserPlus size={16} /> {isMaster ? 'Adicionar Novo Cliente' : 'Adicionar Colaborador'}
+        // Equipe / Gestão de Clientes (visual de 21/11/2026)
+        <>
+          {isMaster && (
+            <div className="fc-filtros-num">
+              {[
+                ['trial', 'Testes ativos', '#D97706', team.filter(m => m.role === 'admin' && m.status === 'trial' && !isBlocked(m)).length],
+                ['bloqueadas', 'Contas bloqueadas', 'var(--bad)', team.filter(m => m.role === 'admin' && isBlocked(m)).length],
+                ['pagantes', 'Clientes pagantes', 'var(--ok)', team.filter(m => m.role === 'admin' && m.status === 'active' && !isBlocked(m)).length],
+              ].map(([chave, nome, cor, n]) => (
+                <button key={chave} type="button" className={`card${filtroContas === chave ? ' on' : ''}`} style={{ '--c': cor }}
+                  onClick={() => setFiltroContas(filtroContas === chave ? null : chave)} aria-pressed={filtroContas === chave}
+                  title={filtroContas === chave ? 'Mostrar todas as contas' : 'Filtrar a lista por esta situação'}>
+                  <span className="fc-olho-rot"><i />{nome}</span>
+                  <strong className="mono">{n}</strong>
                 </button>
-              )}
+              ))}
+            </div>
+          )}
+
+          <div className="card fc-aud">
+            <div className="fc-aud-cab">
+              <h3>{isMaster ? 'Contas de clientes (donos de loja)' : 'Equipe da loja'}</h3>
+              <span className="fc-olho-rot" style={{ letterSpacing: '.06em' }}><span className="mono">{(team || []).length}</span> {isMaster ? 'contas' : 'pessoas'}</span>
+              <div className="fc-filtros">
+                {isMaster && filtroContas && (
+                  <span className="fc-chip">filtro ativo<button onClick={() => setFiltroContas(null)} aria-label="Mostrar todas">×</button></span>
+                )}
+                {!isFuncionario && (
+                  <button className="fc-pilula" onClick={() => {
+                    setNewUser({ name: '', email: '', password: '', role: isMaster ? 'admin' : 'funcionario', store: isMaster ? '' : userProfile?.store, plan: 'mensal' });
+                    setShowUserModal(true);
+                  }}>
+                    {isMaster ? 'Adicionar cliente' : 'Adicionar colaborador'} <i><UserPlus size={15} /></i>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {isMaster && (
-              <div style={{ display: 'flex', gap: '16px', marginTop: '16px', flexWrap: 'wrap' }}>
-                <div style={{ backgroundColor: 'rgba(255,160,0,0.1)', padding: '10px 16px', borderRadius: '8px', border: '1px solid rgba(255,160,0,0.3)' }}>
-                  <span style={{ fontSize: '1.2rem', fontWeight: 'bold', color: '#FFA000' }}>
-                    {team.filter(m => m.role === 'admin' && m.status === 'trial' && !isBlocked(m)).length}
-                  </span>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '8px' }}>Testes Ativos (7 Dias)</span>
-                </div>
-                <div style={{ backgroundColor: 'rgba(255,23,68,0.1)', padding: '10px 16px', borderRadius: '8px', border: '1px solid rgba(255,23,68,0.3)' }}>
-                  <span style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--error)' }}>
-                    {team.filter(m => m.role === 'admin' && isBlocked(m)).length}
-                  </span>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '8px' }}>Contas Bloqueadas</span>
-                </div>
-                <div style={{ backgroundColor: 'rgba(0,200,83,0.1)', padding: '10px 16px', borderRadius: '8px', border: '1px solid rgba(0,200,83,0.3)' }}>
-                  <span style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--success)' }}>
-                    {team.filter(m => m.role === 'admin' && m.status === 'active').length}
-                  </span>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '8px' }}>Clientes Pagantes</span>
-                </div>
-              </div>
-            )}
-          </div>
-          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {(team || []).map(member => {
-              const statusInfo = isMaster && member.role === 'admin' ? getUserStatus(member) : null;
-              
-              return (
-              <div key={member.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', backgroundColor: 'var(--bg-color)', borderRadius: '10px' }}>
-                <div style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <h4 style={{ fontSize: '1rem', margin: 0 }}>{member.name}</h4>
-                    {statusInfo && (
-                      <span style={{ backgroundColor: `${statusInfo.color}15`, border: `1px solid ${statusInfo.color}40`, color: statusInfo.color, padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        {statusInfo.text}
-                      </span>
-                    )}
-                    {!isMaster && member.role === 'gestor' && (
-                      <span style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#3b82f6', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        Gestor / Gerente
-                      </span>
-                    )}
-                    {!isMaster && (!member.role || member.role === 'funcionario' || member.role === 'employee') && (
-                      <span style={{ backgroundColor: 'rgba(107, 114, 128, 0.1)', border: '1px solid rgba(107, 114, 128, 0.3)', color: '#6b7280', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        Funcionário
-                      </span>
-                    )}
-                    {!isMaster && member.role === 'admin' && member.id === userProfile?.id && (
-                      <span style={{ backgroundColor: 'rgba(255, 77, 0, 0.1)', border: '1px solid rgba(255, 77, 0, 0.3)', color: 'var(--primary)', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        Dono / Administrador
-                      </span>
-                    )}
-                    {!isMaster && member.role === 'admin' && member.id !== userProfile?.id && (
-                      <span style={{ backgroundColor: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#f59e0b', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        Conta Secundária
-                      </span>
-                    )}
-                    {!isMaster && member.schedule_id && (() => {
-                      const sch = schedules.find(s => String(s.id) === String(member.schedule_id));
-                      if (!sch) return null;
-                      return (
-                        <span style={{ backgroundColor: `${sch.color}15`, border: `1px solid ${sch.color}40`, color: sch.color, padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                          📅 Escala: {sch.name}
-                        </span>
-                      );
-                    })()}
-                    {!isMaster && !member.schedule_id && member.ponto_hora_entrada && member.ponto_hora_entrada !== '08:00' && (
-                      <span style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#10b981', padding: '2px 8px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 'bold' }}>
-                        ⏰ {member.ponto_hora_entrada} - {member.ponto_hora_saida || '18:00'}
-                      </span>
-                    )}
-                  </div>
-                  <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: '4px' }}>
-                    {member.email} · {member.phone ? `📱 ${member.phone}` : 'Sem telefone cadastrado'} · {member.store}
-                  </p>
-                  {/* ── O que o plano de fato limita ─────────────────────────
-                      Esta barra media checklists, e mostrava "0/300" para todo
-                      mundo — inclusive para quem comprou checklists ilimitados e
-                      para quem está em teste. Os planos vendem "até 30
-                      colaboradores" e checklists sem limite; o número que importa
-                      olhar, para saber quando um cliente vai precisar de upgrade,
-                      é quantas pessoas ele já cadastrou. */}
-                  {isMaster && member.role === 'admin' && (() => {
-                    const usados = Number(member.colaboradores || 0);
-                    const teto = Number(member.colaboradores_limite || member.ponto_limit || 0);
-                    const semTeto = !teto || teto >= 999999;
-                    const fracao = semTeto ? 0 : Math.min(1, usados / teto);
-                    const cor = fracao >= 0.95 ? 'var(--error)' : fracao >= 0.8 ? '#f59e0b' : 'var(--primary)';
-                    return (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                        <div style={{ width: '80px', height: '6px', backgroundColor: 'var(--bg-card)', borderRadius: '100px', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.round(fracao * 100)}%`, height: '100%', backgroundColor: cor, borderRadius: '100px' }} />
-                        </div>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 'bold', color: fracao >= 0.8 ? cor : 'var(--text-muted)' }}>
-                          {usados}/{semTeto ? '∞' : teto} colaboradores
-                        </span>
-                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                          · checklists ilimitados
-                        </span>
+            <div>
+              {(team || []).filter(m => !isMaster || !filtroContas || (m.role === 'admin' && (filtroContas === 'trial' ? (m.status === 'trial' && !isBlocked(m)) : filtroContas === 'bloqueadas' ? isBlocked(m) : (m.status === 'active' && !isBlocked(m))))).map(member => {
+                const statusInfo = isMaster && member.role === 'admin' ? getUserStatus(member) : null;
+                const papel = isMaster ? null
+                  : member.role === 'gestor' ? ['Gestor / Gerente', 'var(--info)']
+                  : member.role === 'admin' ? (member.id === userProfile?.id ? ['Dono / Administrador', 'var(--primary)'] : ['Conta secundária', '#D97706'])
+                  : ['Funcionário', '#A8A4AB'];
+                const sch = !isMaster && member.schedule_id ? schedules.find(s => String(s.id) === String(member.schedule_id)) : null;
+                return (
+                  <div key={member.id} className="fc-eq">
+                    <span className="fc-av">{iniciais(member.name)}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="fc-t">
+                        {member.name}
+                        {member.id === userProfile?.id && <span className="fc-tag-p">você</span>}
                       </div>
-                    );
-                  })()}
-                </div>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  {member.id !== userProfile?.id && (
-                    <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: 'rgba(59, 130, 246, 0.08)', color: '#3b82f6', borderColor: 'rgba(59, 130, 246, 0.3)', fontWeight: 'bold' }}
-                      onClick={() => handleImpersonateUser(member)}>
-                      <Eye size={14} /> Acessar Conta
-                    </button>
-                  )}
-                  {isMaster && member.role === 'admin' && (
-                    <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '0.75rem' }} onClick={() => {
-                       setTrialDays(null); setEditingPlan({ ...member });
-                    }}>
-                      Alterar Plano
-                    </button>
-                  )}
-                  {(isMaster || member.id !== userProfile?.id) && (
-                    <button className="btn-secondary" style={{ padding: '6px 10px', fontSize: '0.75rem' }} onClick={() => {
-                      // A coluna permissions é TEXT, então a API devolve uma string JSON.
-                      // Sem normalizar aqui, as caixas do modal liam string[chave] (sempre
-                      // undefined, todas apareciam desmarcadas) e o onChange espalhava a
-                      // string, gravando um objeto de caracteres soltos. Como o merge usa
-                      // defaults todos verdadeiros, os acessos revogados voltavam sozinhos.
-                      setEditingUser({ ...member, permissions: getSafeGestorPermissions(member.permissions) });
-                      setShowEditModal(true);
-                    }}>
-                      Editar
-                    </button>
-                  )}
-                  {/* Nunca na própria linha: com `isMaster ||` o curto-circuito fazia a
-                      lixeira aparecer para o master em si mesmo, e o backend não impede.
-                      Um clique apagaria a conta que administra o sistema inteiro. */}
-                  {member.id !== userProfile?.id && (
-                    <button className="btn-secondary" style={{ color: 'var(--error)', borderColor: 'rgba(255,23,68,0.2)' }} onClick={() => handleDeleteUser(member.id)}>
-                      <Trash2 size={15} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )})}
+                      <div className="fc-m">{member.email} · {member.phone ? <span className="mono">{member.phone}</span> : 'sem telefone'}{isMaster ? ` · ${member.store}` : ''}</div>
+                      <div className="fc-eq-dados">
+                        {statusInfo && <span className="fc-dado" style={{ '--c': statusInfo.color }}>{statusInfo.text}</span>}
+                        {isMaster && member.role === 'admin' && member.cobranca_firehub === true && (
+                          <span className="fc-dado" title={member.firehub_motivo ? `Bloqueada pelo FireHub: ${member.firehub_motivo}` : 'A mensalidade desta loja é cobrada no boleto do FireHub'}
+                            style={{ '--c': 'var(--primary)', background: 'var(--ink)', color: '#fff', boxShadow: 'none' }}>
+                            <Flame size={11} /> Pago pelo FireHub{member.firehub_motivo ? ` · ${member.firehub_motivo}` : ''}
+                          </span>
+                        )}
+                        {papel && <span className="fc-dado" style={{ '--c': papel[1] }}>{papel[0]}</span>}
+                        {sch && <span className="fc-dado" style={{ '--c': sch.color }}>Escala: {sch.name}</span>}
+                        {!isMaster && !member.schedule_id && member.ponto_hora_entrada && member.ponto_hora_entrada !== '08:00' && (
+                          <span className="fc-dado mono" style={{ '--c': 'var(--ok)' }}>{member.ponto_hora_entrada} - {member.ponto_hora_saida || '18:00'}</span>
+                        )}
+                      </div>
+                      {/* ── O que o plano de fato limita ─────────────────────────
+                          Os planos vendem "até N colaboradores" e checklists sem limite;
+                          o número que importa, para saber quando um cliente vai precisar
+                          de upgrade, é quantas pessoas ele já cadastrou. */}
+                      {isMaster && member.role === 'admin' && (() => {
+                        const usados = Number(member.colaboradores || 0);
+                        const teto = Number(member.colaboradores_limite || member.ponto_limit || 0);
+                        const semTeto = !teto || teto >= 999999;
+                        const fracao = semTeto ? 0 : Math.min(1, usados / teto);
+                        const cor = fracao >= 0.95 ? 'var(--bad)' : fracao >= 0.8 ? '#D97706' : 'var(--primary)';
+                        return (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px' }}>
+                            <div style={{ width: '96px' }}><BarraLuz pct={Math.round(fracao * 100)} cor={cor} /></div>
+                            <span className="mono" style={{ fontSize: '0.75rem', color: fracao >= 0.8 ? cor : 'var(--text-muted)' }}>{usados}/{semTeto ? '∞' : teto}</span>
+                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>colaboradores · checklists ilimitados</span>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                    <div className="fc-ico-acoes" style={{ alignItems: 'center' }}>
+                      {member.id !== userProfile?.id && (
+                        <button className="fc-mini-btn" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 13px' }} onClick={() => handleImpersonateUser(member)}>
+                          <Eye size={14} /> Acessar conta
+                        </button>
+                      )}
+                      {isMaster && member.role === 'admin' && (
+                        <button className="fc-mini-btn" style={{ padding: '7px 13px' }} onClick={() => { setTrialDays(null); setEditingPlan({ ...member }); }}>
+                          Alterar plano
+                        </button>
+                      )}
+                      {(isMaster || member.id !== userProfile?.id) && (
+                        <button className="fc-ico" title="Editar" aria-label={`Editar ${member.name}`} onClick={() => {
+                          // A coluna permissions é TEXT, então a API devolve uma string JSON.
+                          // Sem normalizar aqui, as caixas do modal liam string[chave] (sempre
+                          // undefined, todas apareciam desmarcadas) e o onChange espalhava a
+                          // string, gravando um objeto de caracteres soltos. Como o merge usa
+                          // defaults todos verdadeiros, os acessos revogados voltavam sozinhos.
+                          setEditingUser({ ...member, permissions: getSafeGestorPermissions(member.permissions) });
+                          setShowEditModal(true);
+                        }}>
+                          <Edit2 size={15} />
+                        </button>
+                      )}
+                      {/* Nunca na própria linha: com `isMaster ||` o curto-circuito fazia a
+                          lixeira aparecer para o master em si mesmo, e o backend não impede.
+                          Um clique apagaria a conta que administra o sistema inteiro. */}
+                      {member.id !== userProfile?.id && (
+                        <button className="fc-ico perigo" title="Excluir" aria-label={`Excluir ${member.name}`} onClick={() => handleDeleteUser(member.id)}>
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* ── Tab: Perfil da Empresa ──────────────────────────────────── */}
       {tab === 'perfil' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           <div className="card" style={{ padding: '24px' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--primary)', marginBottom: '8px' }}>
-              <Settings size={20} /> Perfil da Empresa / Conta
+            <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', fontSize: '1.05rem', fontWeight: 600 }}>
+              Dados da empresa
             </h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '24px' }}>
               Atualize as informações gerais da sua empresa e do administrador responsável.
@@ -4961,12 +4664,11 @@ export default function AdminDashboard() {
               </div>
 
               {/* Coluna Direita: Informações do Plano Atual e Upgrades */}
-              <div style={{ backgroundColor: 'var(--bg-main)', padding: '20px', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="fc-plano">
                 <div>
-                  <h4 style={{ margin: 0, fontSize: '1rem', color: 'var(--text-color)' }}>Plano Atual</h4>
-                  <p style={{ margin: '4px 0 0 0', fontWeight: 'bold', fontSize: '1.2rem', color: 'var(--primary)', textTransform: 'uppercase' }}>
-                    {userProfile?.plan || 'starter'} ({(userProfile?.status === 'trial') ? 'Trial / Teste' : 'Ativo'})
-                  </p>
+                  <span className="fc-olho-rot">Plano atual</span>
+                  <p className="fc-plano-nome">{nomeDoPlano(userProfile?.plan)}</p>
+                  <span className="fc-selo" style={{ '--c': userProfile?.status === 'trial' ? '#FFB020' : '#2DD4A0', marginTop: '6px' }}><i /><span>{userProfile?.status === 'trial' ? 'Em teste' : 'Ativo'}</span></span>
                 </div>
                 <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
                   {/* Aqui dizia "Limite de Checklists: 300/mês" para quem comprou
@@ -5001,150 +4703,107 @@ export default function AdminDashboard() {
                     ))}
                   </div>
                   <p style={{ fontSize: '0.75rem', color: 'var(--error)', marginTop: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    ⚠️ Lembre-se de cancelar o plano anterior na Cakto após o upgrade para evitar cobranças duplicadas.
+                    Lembre-se de cancelar o plano anterior na Cakto após o upgrade para evitar cobranças duplicadas.
                   </p>
                 </div>
                 )}
               </div>
             </div>
           </div>
+          <AlterarSenha apiUrl={API_URL} />
         </div>
       )}
 
       {/* ── Tab: Compras e Estoque ──────────────────────────────────── */}
       {tab === 'compras' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
-            <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <ShoppingCart size={24} /> Listas de Compras
-            </h2>
+          {/* Compras e Estoque (visual de 21/11/2026) */}
+          <div className="fc-barra-ferr">
+            <span className="fc-olho-rot">Listas de compras</span>
             {!isFuncionario && (
-              <button className="btn" onClick={() => { setEditingShopping(null); setNewShopping({ title: '', recurrence: 'weekly', weekdays: [], assignedTo: 'todos', items: [{ name: '', unit: 'un', minStock: '', category: 'geral' }] }); setShowShoppingModal(true); }}
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'linear-gradient(135deg, var(--primary), var(--primary-hover))', color: 'white', border: 'none', padding: '10px 20px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer' }}>
-                <Plus size={18}/> Nova Lista de Compras
+              <button className="fc-pilula" style={{ marginLeft: 'auto' }} onClick={() => { setEditingShopping(null); setNewShopping({ title: '', recurrence: 'weekly', weekdays: [], assignedTo: 'todos', items: [{ name: '', unit: 'un', minStock: '', category: 'geral' }] }); setShowShoppingModal(true); }}>
+                Nova lista de compras <i><Plus size={15} /></i>
               </button>
             )}
           </div>
 
-          {/* Cards de listas de compras */}
           {shoppingLists.length > 0 ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
-              {shoppingLists.map(list => (
-                <div key={list.id} className="card" style={{ padding: '20px', position: 'relative', borderLeft: parseInt(list.below_min_count) > 0 ? '4px solid #ef4444' : '4px solid #22c55e' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
+            <div className="fc-frota">
+              {shoppingLists.map(list => {
+                const abaixo = parseInt(list.below_min_count) || 0;
+                const itens = parseInt(list.item_count) || 0;
+                const okPct = itens ? Math.round(((itens - abaixo) / itens) * 100) : 100;
+                return (
+                  <div key={list.id} className="card fc-lista">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <h4 className="fc-veic-nome" style={{ marginBottom: '4px' }}>{list.title}</h4>
+                        <span className="fc-m" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                          {list.recurrence === 'daily' ? 'Diária' : list.recurrence === 'weekly' ? 'Semanal' : list.recurrence === 'monthly' ? 'Mensal' : list.recurrence}
+                          {list.assigned_to && list.assigned_to !== 'todos' ? ` · ${typeof list.assigned_to === 'object' ? list.assigned_to.join(', ') : list.assigned_to}` : ''}
+                        </span>
+                      </div>
+                      {!isFuncionario && (
+                        <div className="fc-ico-acoes">
+                          <button className="fc-ico" title="Editar" aria-label={`Editar ${list.title}`} onClick={() => handleEditShopping(list)}><Edit2 size={15} /></button>
+                          <button className="fc-ico perigo" title="Excluir" aria-label={`Excluir ${list.title}`} onClick={() => handleDeleteShopping(list.id)}><Trash2 size={15} /></button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="fc-veic-dados">
+                      <div><span className="fc-olho-rot">Itens</span><b className="mono">{itens}</b></div>
+                      <div><span className="fc-olho-rot">Abaixo do mínimo</span><b className="mono" style={{ color: abaixo ? 'var(--bad)' : 'var(--ok)' }}>{abaixo}</b></div>
+                    </div>
                     <div>
-                      <h3 style={{ margin: '0 0 4px 0', fontSize: '1.1rem' }}>{list.title}</h3>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <CalendarClock size={14}/> {list.recurrence === 'daily' ? 'Diária' : list.recurrence === 'weekly' ? 'Semanal' : list.recurrence === 'monthly' ? 'Mensal' : list.recurrence}
-                      </span>
+                      <span className="fc-olho-rot" style={{ marginBottom: '8px' }}>Estoque em dia <b className="mono" style={{ marginLeft: 'auto', color: 'var(--text-main)', letterSpacing: 0 }}>{okPct}%</b></span>
+                      <BarraLuz pct={okPct} cor={abaixo ? '#D97706' : 'var(--ok)'} />
                     </div>
                     {!isFuncionario && (
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button onClick={() => handleEditShopping(list)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--primary)' }}><Edit2 size={16}/></button>
-                        <button onClick={() => handleDeleteShopping(list.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444' }}><Trash2 size={16}/></button>
-                      </div>
+                      <button className="fc-mini-btn" onClick={() => setEstoqueAberto(list)} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '9px 14px' }}>
+                        <Package size={15} /> Estoque: entradas e saídas
+                      </button>
                     )}
                   </div>
-                  <div style={{ display: 'flex', gap: '16px', marginTop: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
-                      <Package size={16} color="var(--text-muted)"/>
-                      <span><strong>{list.item_count}</strong> itens</span>
-                    </div>
-                    {parseInt(list.below_min_count) > 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem', color: '#ef4444', fontWeight: '600' }}>
-                        <AlertCircle size={16}/>
-                        <span>{list.below_min_count} abaixo do mínimo</span>
-                      </div>
-                    )}
-                  </div>
-                  {list.assigned_to && list.assigned_to !== 'todos' && (
-                    <div style={{ marginTop: '8px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                      👤 Atribuído: {typeof list.assigned_to === 'object' ? list.assigned_to.join(', ') : list.assigned_to}
-                    </div>
-                  )}
-                  {!isFuncionario && (
-                    <button className="btn-secondary" onClick={() => setEstoqueAberto(list)}
-                      style={{ marginTop: '14px', width: '100%', padding: '10px', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                      <Package size={16}/> Estoque: entradas e saídas
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
-            <div className="card" style={{ padding: '40px', textAlign: 'center' }}>
-              <ShoppingCart size={48} color="var(--text-muted)" style={{ marginBottom: '16px', opacity: 0.5 }}/>
-              <h3>Nenhuma lista de compras cadastrada</h3>
-              <p style={{ color: 'var(--text-muted)' }}>Crie sua primeira lista de compras para controlar o estoque da sua loja.</p>
+            <div className="card fc-vazio">
+              <ShoppingCart size={36} style={{ marginBottom: '10px', opacity: 0.35 }} />
+              <p style={{ fontWeight: 500, color: 'var(--text-main)' }}>Nenhuma lista de compras cadastrada.</p>
+              <p style={{ fontSize: '0.85rem', marginTop: '4px' }}>Crie a primeira lista para controlar o estoque da loja.</p>
             </div>
           )}
 
-          {/* Seção: Histórico de Conferências de Estoque Realizadas */}
-          <div style={{ marginTop: '40px' }}>
-            <h3 style={{ fontSize: '1.2rem', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Clock size={20} color="var(--primary)" /> Histórico de Conferências de Estoque
-            </h3>
-
+          {/* Histórico de conferências de estoque */}
+          <div className="card fc-aud" style={{ marginTop: '28px' }}>
+            <div className="fc-aud-cab"><h3>Conferências de estoque</h3><span className="fc-olho-rot" style={{ letterSpacing: '.06em' }}>mais recentes primeiro</span></div>
             {shoppingSubmissions.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
                 {shoppingSubmissions.map(sub => {
                   const belowMin = typeof sub.below_minimum === 'string' ? (() => { try { return JSON.parse(sub.below_minimum); } catch(e) { return []; } })() : (sub.below_minimum || []);
                   const itemsList = typeof sub.items === 'string' ? (() => { try { return JSON.parse(sub.items); } catch(e) { return []; } })() : (sub.items || []);
                   const hasBelowMin = belowMin.length > 0;
-
+                  const quando = new Date(sub.created_at);
                   return (
-                    <div
-                      key={sub.id}
-                      className="card"
-                      style={{
-                        padding: '16px 20px',
-                        borderLeft: hasBelowMin ? '4px solid #ef4444' : '4px solid #10b981',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '12px'
-                      }}
-                    >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '1rem' }}>{sub.list_title || 'Lista de Compras'}</strong>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            👤 Conferido por: <strong>{sub.employee_name}</strong>
-                          </span>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                            📅 {new Date(sub.created_at).toLocaleString('pt-BR')}
-                          </span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '12px', marginTop: '6px', fontSize: '0.85rem' }}>
-                          <span>📦 Total de itens: <strong>{itemsList.length}</strong></span>
-                          {hasBelowMin ? (
-                            <span style={{ color: '#ef4444', fontWeight: 'bold' }}>
-                              ⚠️ {belowMin.length} item(ns) abaixo do estoque mínimo
-                            </span>
-                          ) : (
-                            <span style={{ color: '#10b981', fontWeight: 'bold' }}>
-                              ✓ Estoque Completo
-                            </span>
-                          )}
-                        </div>
+                    <div key={sub.id} className="fc-cl" style={{ cursor: 'pointer' }} onClick={() => setSelectedShoppingSubModal(sub)}>
+                      <span className="fc-av"><Package size={17} /></span>
+                      <div style={{ minWidth: 0 }}>
+                        <div className="fc-t">{sub.list_title || 'Lista de compras'}</div>
+                        <div className="fc-m">{sub.employee_name} · {itemsList.length} itens conferidos</div>
                       </div>
-
-                      <button
-                        className="btn-secondary"
-                        onClick={() => setSelectedShoppingSubModal(sub)}
-                        style={{ padding: '8px 16px', fontSize: '0.85rem', fontWeight: 'bold' }}
-                      >
-                        Ver Relatório Detalhado
-                      </button>
+                      <span className="fc-selo-cel">
+                        <span className="fc-selo" style={{ '--c': hasBelowMin ? 'var(--bad)' : 'var(--ok)' }}><i />
+                          <span>{hasBelowMin ? `${belowMin.length} abaixo do mínimo` : 'Estoque completo'}<small className="mono">{quando.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} {quando.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</small></span>
+                        </span>
+                      </span>
+                      <button className="fc-mini-btn" onClick={(e) => { e.stopPropagation(); setSelectedShoppingSubModal(sub); }}>Ver relatório</button>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="card" style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                Nenhuma conferência de estoque realizada recentemente.
-              </div>
+              <div className="fc-vazio">Nenhuma conferência de estoque feita ainda.</div>
             )}
           </div>
 
@@ -5162,11 +4821,11 @@ export default function AdminDashboard() {
                 </div>
 
                 <div style={{ backgroundColor: 'var(--bg-main)', padding: '14px', borderRadius: '10px', marginBottom: '20px', fontSize: '0.9rem' }}>
-                  <p style={{ margin: '0 0 4px 0' }}>📋 <strong>Lista:</strong> {selectedShoppingSubModal.list_title || 'Lista de Compras'}</p>
-                  <p style={{ margin: '0 0 4px 0' }}>👤 <strong>Funcionário:</strong> {selectedShoppingSubModal.employee_name}</p>
-                  <p style={{ margin: 0 }}>📅 <strong>Data:</strong> {new Date(selectedShoppingSubModal.created_at).toLocaleString('pt-BR')}</p>
+                  <p style={{ margin: '0 0 4px 0' }}><strong>Lista:</strong> {selectedShoppingSubModal.list_title || 'Lista de Compras'}</p>
+                  <p style={{ margin: '0 0 4px 0' }}><strong>Funcionário:</strong> {selectedShoppingSubModal.employee_name}</p>
+                  <p style={{ margin: 0 }}><strong>Data:</strong> {new Date(selectedShoppingSubModal.created_at).toLocaleString('pt-BR')}</p>
                   {selectedShoppingSubModal.notes && (
-                    <p style={{ margin: '8px 0 0 0', color: 'var(--primary)' }}>📝 <strong>Obs:</strong> {selectedShoppingSubModal.notes}</p>
+                    <p style={{ margin: '8px 0 0 0', color: 'var(--primary)' }}><strong>Obs:</strong> {selectedShoppingSubModal.notes}</p>
                   )}
                 </div>
 
@@ -5231,7 +4890,7 @@ export default function AdminDashboard() {
                     </button>
                     <button onClick={() => { setShoppingAIMode(true); if (shoppingAIConv.length === 0) setShoppingAIConv([{ role: 'bill', content: 'Olá! 🛒 Sou o Bill e vou te ajudar a criar sua lista de compras.\n\nMe diga o que você precisa! Por exemplo:\n• "Cria uma lista de compras semanal para hamburgueria"\n• "Preciso controlar estoque de limpeza"\n\nVocê pode digitar ou enviar um áudio! 🎤' }]); }}
                       style={{ flex: 1, padding: '10px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: '600', fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', transition: 'all 0.2s',
-                        background: shoppingAIMode ? 'linear-gradient(135deg, #06b6d4, #0891b2)' : 'transparent',
+                        background: shoppingAIMode ? 'linear-gradient(135deg, var(--info), var(--info))' : 'transparent',
                         color: shoppingAIMode ? 'white' : 'var(--text-muted)' }}>
                       <Sparkles size={16}/> Cadastrar com IA
                     </button>
@@ -5252,14 +4911,14 @@ export default function AdminDashboard() {
                             fontSize: '0.9rem', lineHeight: '1.5', whiteSpace: 'pre-wrap',
                             boxShadow: '0 1px 3px rgba(0,0,0,0.08)'
                           }}>
-                            {msg.role === 'bill' && <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', fontSize: '0.75rem', fontWeight: 'bold', color: '#06b6d4' }}><Bot size={14}/> Bill IA</div>}
+                            {msg.role === 'bill' && <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px', fontSize: '0.75rem', fontWeight: 'bold', color: 'var(--info)' }}><Bot size={14}/> Bill IA</div>}
                             {msg.content}
                           </div>
                         </div>
                       ))}
                       {shoppingAIGenerating && (
                         <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-                          <div style={{ padding: '10px 14px', borderRadius: '2px 12px 12px 12px', backgroundColor: 'var(--bg-card)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', color: '#06b6d4' }}>
+                          <div style={{ padding: '10px 14px', borderRadius: '2px 12px 12px 12px', backgroundColor: 'var(--bg-card)', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--info)' }}>
                             <Bot size={14}/> <span style={{ animation: 'pulse 1s infinite' }}>Pensando...</span>
                           </div>
                         </div>
@@ -5270,7 +4929,7 @@ export default function AdminDashboard() {
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       <button onClick={handleShoppingAIRecord} disabled={shoppingAIGenerating}
                         style={{ width: '44px', height: '44px', borderRadius: '50%', border: 'none', cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s',
-                          backgroundColor: shoppingAIRecording ? '#ef4444' : '#06b6d4', color: 'white',
+                          backgroundColor: shoppingAIRecording ? '#ef4444' : 'var(--info)', color: 'white',
                           animation: shoppingAIRecording ? 'pulse 1s infinite' : 'none' }}>
                         <Mic size={20}/>
                       </button>
@@ -5373,20 +5032,20 @@ export default function AdminDashboard() {
           {billLinked ? (
             /* ── MODO CONECTADO ── */
             <div className="card" style={{ padding: '0', overflow: 'hidden' }}>
-              <div style={{ background: 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)', padding: '32px 24px', textAlign: 'center' }}>
+              <div style={{ background: 'linear-gradient(135deg, var(--info) 0%, var(--info) 100%)', padding: '32px 24px', textAlign: 'center' }}>
                 <div style={{ width: '64px', height: '64px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px auto', backdropFilter: 'blur(8px)' }}>
                   <Bot size={32} color="white" />
                 </div>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', backgroundColor: 'rgba(255,255,255,0.2)', padding: '8px 20px', borderRadius: '20px', fontSize: '0.95rem', fontWeight: '600', color: 'white', backdropFilter: 'blur(8px)' }}>
-                  ✅ Conectado ao Bill
+                  Conectado ao Bill
                 </div>
               </div>
               <div style={{ padding: '32px 24px', textAlign: 'center' }}>
                 <h3 style={{ margin: '0 0 8px 0', fontSize: '1.3rem' }}>{billUser?.name}</h3>
                 <p style={{ margin: '0 0 24px 0', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                  Plano: <strong style={{ color: '#06b6d4' }}>{billUser?.plan}</strong>
+                  Plano: <strong style={{ color: 'var(--info)' }}>{billUser?.plan}</strong>
                 </p>
-                <div style={{ backgroundColor: 'rgba(6, 182, 212, 0.08)', border: '1px solid rgba(6, 182, 212, 0.2)', borderRadius: '12px', padding: '16px', marginBottom: '24px' }}>
+                <div style={{ backgroundColor: 'rgb(var(--info-rgb) / 0.08)', border: '1px solid rgb(var(--info-rgb) / 0.2)', borderRadius: '12px', padding: '16px', marginBottom: '24px' }}>
                   <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: '1.6' }}>
                     Sua conta FireCheck está integrada com o Bill. Os dados de checklists e ranking são sincronizados automaticamente.
                   </p>
@@ -5411,7 +5070,7 @@ export default function AdminDashboard() {
             /* ── MODO NÃO CONECTADO ── */
             <div className="card" style={{ padding: '0', overflow: 'hidden' }}>
               {/* Hero */}
-              <div style={{ background: 'linear-gradient(135deg, #06b6d4 0%, #0e7490 50%, #164e63 100%)', padding: '48px 24px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
+              <div style={{ background: 'radial-gradient(420px 220px at 85% 0%, rgb(var(--primary-rgb) / 0.35), transparent 70%), #101014', padding: '48px 24px', textAlign: 'center', position: 'relative', overflow: 'hidden' }}>
                 <div style={{ position: 'absolute', top: '-30px', right: '-30px', width: '120px', height: '120px', borderRadius: '50%', background: 'rgba(255,255,255,0.05)' }}></div>
                 <div style={{ position: 'absolute', bottom: '-40px', left: '-20px', width: '160px', height: '160px', borderRadius: '50%', background: 'rgba(255,255,255,0.03)' }}></div>
                 <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px auto', backdropFilter: 'blur(12px)', boxShadow: '0 8px 32px rgba(0,0,0,0.2)' }}>
@@ -5428,12 +5087,12 @@ export default function AdminDashboard() {
                 <p style={{ margin: '0 0 16px 0', fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.5px' }}>O que a integração faz:</p>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                   {[
-                    { icon: <ClipboardList size={18} color="#06b6d4" />, text: 'Checklists sincronizados' },
-                    { icon: <Activity size={18} color="#06b6d4" />, text: 'Dashboard integrado' },
-                    { icon: <Trophy size={18} color="#06b6d4" />, text: 'Ranking unificado' },
-                    { icon: <UserCheck size={18} color="#06b6d4" />, text: 'Controle de ponto' },
+                    { icon: <ClipboardList size={18} color="var(--info)" />, text: 'Checklists sincronizados' },
+                    { icon: <Activity size={18} color="var(--info)" />, text: 'Dashboard integrado' },
+                    { icon: <Trophy size={18} color="var(--info)" />, text: 'Ranking unificado' },
+                    { icon: <UserCheck size={18} color="var(--info)" />, text: 'Controle de ponto' },
                   ].map((item, i) => (
-                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: 'rgba(6, 182, 212, 0.06)', padding: '12px', borderRadius: '10px', border: '1px solid rgba(6, 182, 212, 0.1)' }}>
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px', backgroundColor: 'rgb(var(--info-rgb) / 0.06)', padding: '12px', borderRadius: '10px', border: '1px solid rgb(var(--info-rgb) / 0.1)' }}>
                       {item.icon}
                       <span style={{ fontSize: '0.85rem', color: 'var(--text-main)', fontWeight: '500' }}>{item.text}</span>
                     </div>
@@ -5457,8 +5116,8 @@ export default function AdminDashboard() {
                     <input
                       type="email" required placeholder="seu@email.com" value={billEmail}
                       onChange={(e) => { setBillEmail(e.target.value); setBillError(''); }}
-                      style={{ width: '100%', padding: '12px 14px 12px 44px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-color)', color: 'var(--text-main)', fontSize: '0.95rem', outline: 'none', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
-                      onFocus={(e) => e.target.style.borderColor = '#06b6d4'}
+                      style={{ width: '100%', padding: '12px 14px 12px 44px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-inset)', color: 'var(--text-main)', fontSize: '0.95rem', outline: 'none', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+                      onFocus={(e) => e.target.style.borderColor = 'var(--info)'}
                       onBlur={(e) => e.target.style.borderColor = 'var(--border-color)'}
                     />
                   </div>
@@ -5471,8 +5130,8 @@ export default function AdminDashboard() {
                     <input
                       type="password" required placeholder="Sua senha do Bill" value={billPassword}
                       onChange={(e) => { setBillPassword(e.target.value); setBillError(''); }}
-                      style={{ width: '100%', padding: '12px 14px 12px 44px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-color)', color: 'var(--text-main)', fontSize: '0.95rem', outline: 'none', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
-                      onFocus={(e) => e.target.style.borderColor = '#06b6d4'}
+                      style={{ width: '100%', padding: '12px 14px 12px 44px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-inset)', color: 'var(--text-main)', fontSize: '0.95rem', outline: 'none', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+                      onFocus={(e) => e.target.style.borderColor = 'var(--info)'}
                       onBlur={(e) => e.target.style.borderColor = 'var(--border-color)'}
                     />
                   </div>
@@ -5482,13 +5141,13 @@ export default function AdminDashboard() {
                   type="submit" disabled={billLoading}
                   style={{
                     width: '100%', padding: '14px', borderRadius: '12px', border: 'none',
-                    background: billLoading ? '#6b7280' : 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)',
+                    background: billLoading ? '#6b7280' : 'var(--ink)', borderRadius: '999px',
                     color: 'white', fontSize: '1rem', fontWeight: '700', cursor: billLoading ? 'not-allowed' : 'pointer',
-                    transition: 'all 0.3s', boxShadow: billLoading ? 'none' : '0 4px 16px rgba(6,182,212,0.35)',
+                    transition: 'all 0.3s', boxShadow: billLoading ? 'none' : '0 10px 24px -12px rgba(22,22,26,.55)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px'
                   }}
-                  onMouseOver={(e) => { if (!billLoading) { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 24px rgba(6,182,212,0.45)'; } }}
-                  onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(6,182,212,0.35)'; }}
+                  onMouseOver={(e) => { if (!billLoading) { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 14px 28px -12px rgba(22,22,26,.6)'; } }}
+                  onMouseOut={(e) => { e.currentTarget.style.transform = 'translateY(0)'; e.currentTarget.style.boxShadow = '0 10px 24px -12px rgba(22,22,26,.55)'; }}
                 >
                   {billLoading ? (
                     <><span style={{ width: '18px', height: '18px', border: '2px solid rgba(255,255,255,0.3)', borderTopColor: 'white', borderRadius: '50%', animation: 'spin 0.8s linear infinite', display: 'inline-block' }}></span> Conectando...</>
@@ -5499,11 +5158,11 @@ export default function AdminDashboard() {
               </form>
 
               {/* Rodapé — não tem Bill? */}
-              <div style={{ padding: '20px 24px', borderTop: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: 'rgba(6, 182, 212, 0.03)' }}>
+              <div style={{ padding: '20px 24px', borderTop: '1px solid var(--border-color)', textAlign: 'center', backgroundColor: 'rgb(var(--info-rgb) / 0.03)' }}>
                 <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: '1.6' }}>
                   Não tem o Bill?{' '}
                   <a href="https://instagram.com/douglasmorett" target="_blank" rel="noopener noreferrer"
-                    style={{ color: '#06b6d4', fontWeight: '600', textDecoration: 'none' }}
+                    style={{ color: 'var(--info)', fontWeight: '600', textDecoration: 'none' }}
                     onMouseOver={(e) => e.currentTarget.style.textDecoration = 'underline'}
                     onMouseOut={(e) => e.currentTarget.style.textDecoration = 'none'}
                   >
@@ -5530,8 +5189,8 @@ export default function AdminDashboard() {
           <div style={{ padding: '24px' }}>
             {/* Aviso de Gratuidade e Venda de Módulo */}
             {vendeNoApp && (
-            <div style={{ backgroundColor: 'rgba(59, 130, 246, 0.05)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '16px', borderRadius: '12px', marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-               <Info size={32} color="#3b82f6" />
+            <div style={{ backgroundColor: 'rgb(var(--info-rgb) / 0.05)', border: '1px solid rgb(var(--info-rgb) / 0.2)', padding: '16px', borderRadius: '12px', marginBottom: '24px', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+               <Info size={32} color="var(--info)" />
                <div style={{ flex: 1 }}>
                  <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', margin: 0 }}>
                    <strong style={{ color: 'var(--text-main)' }}>Plano Flex Padrão:</strong> Você tem direito a 1 câmera inclusa para degustação.
@@ -5542,7 +5201,7 @@ export default function AdminDashboard() {
                </div>
                <button 
                  onClick={() => window.open('https://pay.cakto.com.br/njaxxuy_861537', '_blank')}
-                 style={{ padding: '8px 16px', backgroundColor: 'var(--primary)', color: 'var(--text-main)', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', boxShadow: '0 4px 15px rgba(59, 130, 246, 0.4)' }}
+                 style={{ padding: '8px 16px', backgroundColor: 'var(--primary)', color: 'var(--text-main)', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', boxShadow: '0 4px 15px rgb(var(--info-rgb) / 0.4)' }}
                >
                  Liberar 4 Câmeras (R$ 49,90)
                </button>
@@ -5552,7 +5211,7 @@ export default function AdminDashboard() {
             {cameras.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
                 {cameras.map(cam => (
-                  <div key={cam.id} className="card" style={{ padding: '20px', backgroundColor: 'var(--bg-color)', border: '1px solid var(--border-color)' }}>
+                  <div key={cam.id} className="card" style={{ padding: '20px', backgroundColor: 'var(--bg-inset)', border: '1px solid var(--border-color)' }}>
                     
                     {/* Cabeçalho da Câmera */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
@@ -5569,12 +5228,12 @@ export default function AdminDashboard() {
                           return (
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', 
                               color: status === 'monitoring' ? 'var(--success)' : 
-                                     status === 'connected' ? '#3b82f6' : 'var(--error)' 
+                                     status === 'connected' ? 'var(--info)' : 'var(--error)' 
                             }}>
                               <span style={{ 
                                 width: '8px', height: '8px', borderRadius: '50%', 
                                 backgroundColor: status === 'monitoring' ? 'var(--success)' : 
-                                                 status === 'connected' ? '#3b82f6' : 'var(--error)', 
+                                                 status === 'connected' ? 'var(--info)' : 'var(--error)', 
                                 animation: status === 'monitoring' ? 'pulse 2s infinite' : 'none' 
                               }}></span>
                               {status === 'monitoring' ? 'Conectada e Monitorando (IA)' : 
@@ -5592,7 +5251,7 @@ export default function AdminDashboard() {
                     <div style={{ marginBottom: '20px' }}>
                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.5px' }}>O que a IA está vigiando:</p>
-                         <button style={{ backgroundColor: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', border: '1px solid rgba(59, 130, 246, 0.2)', cursor: 'pointer', padding: '4px 10px', borderRadius: '6px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'bold' }} onClick={() => {
+                         <button style={{ backgroundColor: 'rgb(var(--info-rgb) / 0.1)', color: 'var(--info)', border: '1px solid rgb(var(--info-rgb) / 0.2)', cursor: 'pointer', padding: '4px 10px', borderRadius: '6px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'bold' }} onClick={() => {
                             setEditingCamera(cam.id);
                             setNewCamera({ name: cam.name, url: cam.url, username: cam.username, password: cam.password, ai_commands: cam.ai_commands || [] });
                             setShowCameraModal(true);
@@ -5602,8 +5261,8 @@ export default function AdminDashboard() {
                        </div>
                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                           {(cam.ai_commands || []).map((cmd, idx) => (
-                            <span key={idx} style={{ padding: '6px 12px', backgroundColor: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.2)', color: '#60a5fa', borderRadius: '6px', fontSize: '0.75rem' }}>
-                              👁️ {cmd}
+                            <span key={idx} style={{ padding: '6px 12px', backgroundColor: 'rgb(var(--info-rgb) / 0.08)', border: '1px solid rgb(var(--info-rgb) / 0.2)', color: 'var(--info)', borderRadius: '6px', fontSize: '0.75rem' }}>
+                              {cmd}
                             </span>
                           ))}
                        </div>
@@ -5675,8 +5334,8 @@ export default function AdminDashboard() {
               <Camera color="var(--primary)" /> {editingCamera ? 'Editar Configuração da IA' : 'Configurar Nova Câmera IP'}
             </h3>
             
-            <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: 'rgba(59, 130, 246, 0.05)', borderRadius: '12px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
-               <h4 style={{ fontSize: '0.85rem', marginBottom: '8px', color: '#3b82f6' }}>Como conectar (Atenção):</h4>
+            <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: 'rgb(var(--info-rgb) / 0.05)', borderRadius: '12px', border: '1px solid rgb(var(--info-rgb) / 0.2)' }}>
+               <h4 style={{ fontSize: '0.85rem', marginBottom: '8px', color: 'var(--info)' }}>Como conectar (Atenção):</h4>
                <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
                  Para que a nossa Inteligência Artificial consiga ler a imagem da sua câmera, cole o <strong>Link de Compartilhamento Público</strong> dela abaixo.
                </p>
@@ -5725,8 +5384,8 @@ export default function AdminDashboard() {
                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontStyle: 'italic' }}>Nenhuma regra adicionada ainda.</span>
                    )}
                    {(newCamera.ai_commands || []).map((cmd, idx) => (
-                     <span key={idx} style={{ padding: '6px 12px', backgroundColor: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', color: '#60a5fa', borderRadius: '6px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                       👁️ {cmd}
+                     <span key={idx} style={{ padding: '6px 12px', backgroundColor: 'rgb(var(--info-rgb) / 0.1)', border: '1px solid rgb(var(--info-rgb) / 0.3)', color: 'var(--info)', borderRadius: '6px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                       {cmd}
                        <button type="button" style={{ background: 'none', border: 'none', color: 'var(--error)', cursor: 'pointer', padding: '2px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', backgroundColor: 'rgba(239, 68, 68, 0.1)' }} 
                          onClick={() => setNewCamera({...newCamera, ai_commands: newCamera.ai_commands.filter((_, i) => i !== idx)})}>
                          <X size={12} />
@@ -5761,7 +5420,7 @@ export default function AdminDashboard() {
           padding: '20px', 
           backdropFilter: 'blur(5px)' 
         }}>
-          <div className="card animate-scale" style={{ maxWidth: '450px', width: '100%', position: 'relative', border: '1px solid var(--primary)' }}>
+          <div className="card animate-scale modal-janela" style={{ maxWidth: '450px', width: '100%', position: 'relative', border: '1px solid var(--primary)' }}>
             <button onClick={() => setShowUserModal(false)} style={{ position: 'absolute', top: '20px', right: '20px', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>Fechar</button>
             <h3 style={{ marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px' }}>
               <UserPlus color="var(--primary)" /> {isMaster ? 'Cadastrar Novo Cliente' : 'Cadastrar Colaborador'}
@@ -5850,7 +5509,7 @@ export default function AdminDashboard() {
               {newUser.role === 'gestor' && (
                 <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: 'rgba(245, 158, 11, 0.05)', border: '1px solid rgba(245, 158, 11, 0.2)', borderRadius: '12px' }}>
                   <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#f59e0b', marginBottom: '12px', fontWeight: 'bold' }}>
-                    🔐 Permissões do Gestor
+                    Permissões do Gestor
                   </label>
                   <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '12px' }}>Marque as funções que este gestor poderá acessar:</p>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -5900,7 +5559,7 @@ export default function AdminDashboard() {
               <Plus size={20} style={{ transform: 'rotate(45deg)' }} />
             </button>
             
-            <div style={{ padding: '32px', borderBottom: '1px solid var(--border-color)', display: 'flex', gap: '20px', alignItems: 'center', backgroundColor: 'var(--bg-color)' }}>
+            <div style={{ padding: '32px', borderBottom: '1px solid var(--border-color)', display: 'flex', gap: '20px', alignItems: 'center', backgroundColor: 'var(--bg-inset)' }}>
               {selectedSubmission.selfie && <img src={selectedSubmission.selfie} alt="Selfie" style={{ width: '80px', height: '80px', borderRadius: '12px', objectFit: 'cover', border: '3px solid var(--primary)' }} />}
               <div>
                 <h2 style={{ fontSize: '1.5rem', margin: 0 }}>
@@ -5928,7 +5587,7 @@ export default function AdminDashboard() {
                 {(Array.isArray(selectedSubmission.tasks) ? selectedSubmission.tasks : []).map((task, idx) => {
                   const feedback = selectedSubmission.feedback_info?.[task.id];
                   return (
-                    <div key={task.id} style={{ padding: '20px', backgroundColor: 'var(--bg-color)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                    <div key={task.id} style={{ padding: '20px', backgroundColor: 'var(--bg-inset)', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
                         <h4 style={{ fontSize: '1rem', margin: 0, flex: 1 }}>{idx + 1}. {task.text}</h4>
                         {(() => {
@@ -5966,7 +5625,7 @@ export default function AdminDashboard() {
                       {feedback?.enviado_ciente && (
                         <div style={{ marginBottom: '12px', padding: '12px', borderRadius: '10px', backgroundColor: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
                           <strong style={{ display: 'block', fontSize: '0.82rem', color: '#b91c1c', marginBottom: '4px' }}>
-                            🚨 Enviado ciente da reprovação
+                            Enviado ciente da reprovação
                           </strong>
                           <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'block' }}>
                             A IA apontou: {feedback.message || feedback.mensagem || '—'}
@@ -5982,12 +5641,12 @@ export default function AdminDashboard() {
                       <div style={{ display: 'grid', gridTemplateColumns: task.photo ? '1fr 1fr' : '1fr', gap: '20px' }}>
                         {task.photo && (
                           <div>
-                            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '8px' }}>📸 Evidência Fotográfica:</p>
+                            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '8px' }}>Evidência Fotográfica:</p>
                             {/* window.open com uma data URI é bloqueado pelo navegador e
                                 abria aba em branco. Com URL do Firebase, abre normal;
                                 com base64, mostra a imagem numa janela própria. */}
                             <img src={task.photo} alt="Evidência" onClick={() => ampliarFoto(task.photo)} title="Clique para ampliar" style={{ width: '100%', height: '140px', objectFit: 'cover', cursor: 'zoom-in', borderRadius: '8px', border: '1px solid var(--border-color)' }} />
-                            <p style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '6px', textAlign: 'center' }}>👆 Clique para ampliar foto</p>
+                            <p style={{ fontSize: '0.65rem', color: 'var(--text-muted)', marginTop: '6px', textAlign: 'center' }}>Clique para ampliar foto</p>
                           </div>
                         )}
                         
@@ -5995,12 +5654,12 @@ export default function AdminDashboard() {
                           <div style={{ 
                             padding: '16px', 
                             borderRadius: '8px', 
-                            backgroundColor: feedback.status === 'success' ? 'rgba(16, 185, 129, 0.05)' : 'rgba(245, 158, 11, 0.05)',
-                            border: `1px solid ${feedback.status === 'success' ? 'var(--success)' : 'var(--warning)'}`,
+                            backgroundColor: feedback.status === 'success' ? 'rgba(16, 185, 129, 0.05)' : vereditoReprovou(feedback) ? 'rgba(245, 158, 11, 0.05)' : 'rgba(120, 120, 120, 0.06)',
+                            border: `1px solid ${feedback.status === 'success' ? 'var(--success)' : vereditoReprovou(feedback) ? 'var(--warning)' : 'var(--border-color)'}`,
                             alignSelf: 'start'
                           }}>
-                            <p style={{ fontSize: '0.8rem', color: feedback.status === 'success' ? 'var(--success)' : 'var(--warning)', fontWeight: 'bold', marginBottom: '4px' }}>
-                              {feedback.status === 'success' ? '✅ Aprovado pela IA' : '⚠️ Alerta da IA'}
+                            <p style={{ fontSize: '0.8rem', color: feedback.status === 'success' ? 'var(--success)' : vereditoReprovou(feedback) ? 'var(--warning)' : 'var(--text-muted)', fontWeight: 'bold', marginBottom: '4px' }}>
+                              {rotuloDoVeredito(feedback)}
                             </p>
                             <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{feedback.message}</p>
                           </div>
@@ -6012,8 +5671,8 @@ export default function AdminDashboard() {
               </div>
               
               {selectedSubmission.signature && (
-                <div style={{ marginTop: '24px', padding: '20px', backgroundColor: 'var(--bg-color)', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                  <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '10px', fontWeight: 'bold' }}>🖋️ Assinatura do Funcionário:</p>
+                <div style={{ marginTop: '24px', padding: '20px', backgroundColor: 'var(--bg-inset)', borderRadius: '12px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', marginBottom: '10px', fontWeight: 'bold' }}>Assinatura do Funcionário:</p>
                   <img src={selectedSubmission.signature} alt="Assinatura" style={{ maxHeight: '100px', backgroundColor: '#FFFFFF', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-color)' }} />
                 </div>
               )}
@@ -6024,12 +5683,12 @@ export default function AdminDashboard() {
                </button>
                {!selectedSubmission.resolved && (
                  <button className="btn" style={{ flex: 2, padding: '16px', fontSize: '1rem' }} onClick={() => handleResolveSubmission(selectedSubmission.id)}>
-                    ✓ Dar baixa
+                    Dar baixa
                  </button>
                )}
                {selectedSubmission.resolved && (
                  <div style={{ flex: 2, padding: '16px', backgroundColor: 'rgba(16, 185, 129, 0.1)', borderRadius: '12px', textAlign: 'center', color: 'var(--success)', fontWeight: 'bold', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    ✓ {textoDaBaixa(selectedSubmission)}
+                    {textoDaBaixa(selectedSubmission)}
                  </div>
                )}
             </div>
@@ -6076,7 +5735,7 @@ export default function AdminDashboard() {
             {/* Extensão do teste. Antes não havia como dar mais prazo a um cliente:
                 o teste era sempre 7 dias contados da criação da conta. */}
             {(editingPlan.status || 'trial') === 'trial' && (
-              <div style={{ marginBottom: '16px', padding: '14px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-color)' }}>
+              <div style={{ marginBottom: '16px', padding: '14px', borderRadius: '10px', border: '1px solid var(--border-color)', backgroundColor: 'var(--bg-inset)' }}>
                 <label className="input-label" style={{ display: 'block', marginBottom: '6px' }}>Período de teste</label>
                 <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '10px', lineHeight: 1.45 }}>
                   {trialInfo(editingPlan)}
@@ -6119,6 +5778,7 @@ export default function AdminDashboard() {
                 // Espelha PLAN_LIMITS do backend (api/index.js). Os planos atuais
                 // vendem checklists ilimitados; o teto comercial é de colaboradores.
                 const limitMap = {
+                  checklists10_mensal: 999999, checklists10_anual: 999999,
                   checklists_mensal: 999999, checklists_anual: 999999,
                   combo_mensal: 999999, combo_anual: 999999,
                   ponto_mensal: 999999, ponto_anual: 999999,
@@ -6131,6 +5791,7 @@ export default function AdminDashboard() {
                 // pessoas no valor antigo.
                 const colabMap = {
                   combo_mensal: 50, combo_anual: 50,
+                  checklists10_mensal: 10, checklists10_anual: 10,
                   checklists_mensal: 30, checklists_anual: 30,
                   ponto_mensal: 30, ponto_anual: 30,
                   enterprise: 999999,
@@ -6146,12 +5807,14 @@ export default function AdminDashboard() {
                 {/* Conta cujo plano não está na lista (ex.: 'trial') mostraria a
                     primeira opção por padrão, e um Salvar sem querer trocaria o
                     plano dela. Esta opção preserva o valor atual até haver escolha. */}
-                {!['checklists_mensal','checklists_anual','combo_mensal','combo_anual','ponto_mensal','ponto_anual','enterprise','starter','pro','business','mensal','anual'].includes(editingPlan.plan) && (
+                {!['checklists10_mensal','checklists10_anual','checklists_mensal','checklists_anual','combo_mensal','combo_anual','ponto_mensal','ponto_anual','enterprise','starter','pro','business','mensal','anual'].includes(editingPlan.plan) && (
                   <option value={editingPlan.plan || ''}>
                     {editingPlan.plan === 'trial' || !editingPlan.plan ? 'Em teste — sem plano contratado' : `Plano atual: ${editingPlan.plan}`}
                   </option>
                 )}
                 <optgroup label="Planos atuais">
+                  <option value="checklists10_mensal">Só Checklists — até 10 pessoas, mensal (R$ 67/mês · até 10 colaboradores)</option>
+                  <option value="checklists10_anual">Só Checklists — até 10 pessoas, anual (12x R$ 47 · até 10 colaboradores)</option>
                   <option value="checklists_mensal">Só Checklists — mensal (R$ 149/mês · até 30 colaboradores)</option>
                   <option value="checklists_anual">Só Checklists — anual (12x R$ 97 · até 30 colaboradores)</option>
                   <option value="combo_mensal">Combo Tudo em 1 — mensal (R$ 197/mês · até 50 colaboradores)</option>
@@ -6267,7 +5930,7 @@ export default function AdminDashboard() {
               {editingUser.role === 'gestor' && (
                 <div style={{ marginBottom: '24px', padding: '16px', backgroundColor: 'rgba(245, 158, 11, 0.05)', border: '1px solid rgba(245, 158, 11, 0.2)', borderRadius: '12px' }}>
                   <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#f59e0b', marginBottom: '12px', fontWeight: 'bold' }}>
-                    🔐 Permissões do Gestor
+                    Permissões do Gestor
                   </label>
                   <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '12px' }}>Marque as funções que este gestor poderá acessar:</p>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -6282,9 +5945,9 @@ export default function AdminDashboard() {
               )}
 
               {/* Escala de Trabalho Individual */}
-              <div style={{ marginBottom: '24px', backgroundColor: 'rgba(59, 130, 246, 0.06)', borderRadius: '10px', padding: '16px', border: '1px solid rgba(59, 130, 246, 0.15)' }}>
-                <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px', color: '#3b82f6', fontWeight: 'bold' }}>
-                  ⏰ Escala de Trabalho
+              <div style={{ marginBottom: '24px', backgroundColor: 'rgb(var(--info-rgb) / 0.06)', borderRadius: '10px', padding: '16px', border: '1px solid rgb(var(--info-rgb) / 0.15)' }}>
+                <label className="input-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px', color: 'var(--info)', fontWeight: 'bold' }}>
+                  Escala de Trabalho
                 </label>
                 <div style={{ marginBottom: '12px' }}>
                   <label className="input-label" style={{ fontSize: '0.75rem' }}>Selecione uma Escala</label>
@@ -6354,7 +6017,7 @@ export default function AdminDashboard() {
 
       {isPurchasesOpen && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 999999, padding: '20px', pointerEvents: 'auto', backdropFilter: 'blur(5px)' }}>
-          <div className="card animate-scale modal-janela" style={{ width: '100%', maxWidth: '800px', height: '90vh', maxHeight: '800px', display: 'flex', flexDirection: 'column', position: 'relative', pointerEvents: 'auto', padding: '0', overflow: 'hidden', border: '1px solid var(--primary)', backgroundColor: 'var(--bg-color)' }}>
+          <div className="card animate-scale modal-janela" style={{ width: '100%', maxWidth: '800px', height: '90vh', maxHeight: '800px', display: 'flex', flexDirection: 'column', position: 'relative', pointerEvents: 'auto', padding: '0', overflow: 'hidden', border: '1px solid var(--primary)', backgroundColor: 'var(--bg-inset)' }}>
             <div style={{ backgroundColor: 'var(--primary)', padding: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, color: 'white', display: 'flex', alignItems: 'center', gap: '8px' }}>
                  <Plus size={24} color="white" /> Registrar Compras
@@ -6367,7 +6030,7 @@ export default function AdminDashboard() {
                 <h3 style={{ marginBottom: '16px', fontSize: '1.1rem', color: 'var(--primary)' }}>Nova Nota Fiscal / Despesa</h3>
                 
                 <div style={{ marginBottom: '16px' }}>
-                  <label className="input-label">📝 O que você comprou?</label>
+                  <label className="input-label">O que você comprou?</label>
                   <textarea 
                     className="input-field" 
                     placeholder="Ex: Abastecimento do carro da entrega, Papelão, Manutenção..." 
@@ -6489,7 +6152,7 @@ export default function AdminDashboard() {
 
       {viewingPhotoUrl && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999999, padding: '20px', pointerEvents: 'auto' }}>
-          <div className="card animate-scale modal-janela" style={{ maxWidth: '600px', width: '100%', padding: '20px', textAlign: 'center', position: 'relative', border: '1px solid var(--primary)', backgroundColor: 'var(--bg-color)' }}>
+          <div className="card animate-scale modal-janela" style={{ maxWidth: '600px', width: '100%', padding: '20px', textAlign: 'center', position: 'relative', border: '1px solid var(--primary)', backgroundColor: 'var(--bg-inset)' }}>
             <button style={{ position: 'absolute', top: '10px', right: '10px', background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer' }} onClick={() => setViewingPhotoUrl(null)}><X size={24} /></button>
             <h3 style={{ marginBottom: '16px', color: 'var(--primary)' }}>Comprovante / Nota Fiscal</h3>
             <img src={viewingPhotoUrl} alt="Comprovante" style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }} />
@@ -6511,7 +6174,7 @@ export default function AdminDashboard() {
               <X size={20} />
             </button>
 
-            <div style={{ width: '64px', height: '64px', borderRadius: '16px', backgroundColor: 'rgba(255, 77, 0, 0.15)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px', boxShadow: '0 0 20px rgba(255, 77, 0, 0.3)' }}>
+            <div style={{ width: '64px', height: '64px', borderRadius: '16px', backgroundColor: 'rgb(var(--primary-rgb) / 0.15)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px', boxShadow: '0 0 20px rgb(var(--primary-rgb) / 0.3)' }}>
               <Flame size={36} />
             </div>
 
@@ -6539,9 +6202,9 @@ export default function AdminDashboard() {
                   setShowWelcomeTourModal(false);
                   setShowTutorialHub(true);
                 }}
-                style={{ padding: '12px 28px', borderRadius: '10px', border: 'none', backgroundColor: 'var(--primary)', color: 'white', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer', boxShadow: '0 0 20px rgba(255, 77, 0, 0.4)', display: 'flex', alignItems: 'center', gap: '8px' }}
+                style={{ padding: '12px 28px', borderRadius: '10px', border: 'none', backgroundColor: 'var(--primary)', color: 'white', fontWeight: 800, fontSize: '0.95rem', cursor: 'pointer', boxShadow: '0 0 20px rgb(var(--primary-rgb) / 0.4)', display: 'flex', alignItems: 'center', gap: '8px' }}
               >
-                🎓 Escolher um Tutorial!
+                Escolher um Tutorial!
               </button>
             </div>
           </div>
@@ -6561,8 +6224,8 @@ export default function AdminDashboard() {
             </button>
 
             <div style={{ textAlign: 'center', marginBottom: '28px' }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '1px', backgroundColor: 'rgba(255,77,0,0.1)', padding: '4px 12px', borderRadius: '20px' }}>
-                🎓 Central de Ajuda Interativa
+              <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--primary)', textTransform: 'uppercase', letterSpacing: '1px', backgroundColor: 'rgb(var(--primary-rgb) / 0.1)', padding: '4px 12px', borderRadius: '20px' }}>
+                Central de Ajuda Interativa
               </span>
               <h2 style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '8px' }}>
                 O que você deseja aprender agora?
@@ -6579,7 +6242,7 @@ export default function AdminDashboard() {
                   key={topic.id}
                   onClick={() => handleStartSpecificTutorial(topic.id)}
                   style={{
-                    backgroundColor: 'var(--bg-color)',
+                    backgroundColor: 'var(--bg-inset)',
                     border: '1px solid var(--border-color)',
                     borderRadius: '16px',
                     padding: '20px',
@@ -6635,10 +6298,10 @@ export default function AdminDashboard() {
             {/* Header do Passo */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(255, 77, 0, 0.12)' }}>
+                <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgb(var(--primary-rgb) / 0.12)' }}>
                   {activeTopicObj.steps[tourStep].icon}
                 </div>
-                <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--primary)', letterSpacing: '1px', backgroundColor: 'rgba(255, 77, 0, 0.1)', padding: '4px 10px', borderRadius: '20px' }}>
+                <span style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--primary)', letterSpacing: '1px', backgroundColor: 'rgb(var(--primary-rgb) / 0.1)', padding: '4px 10px', borderRadius: '20px' }}>
                   Passo {tourStep + 1} de {activeTopicObj.steps.length}
                 </span>
               </div>
@@ -6650,7 +6313,7 @@ export default function AdminDashboard() {
                 }}
                 style={{ background: 'transparent', border: 'none', color: 'var(--primary)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}
               >
-                🎓 Voltar ao Menu
+                Voltar ao Menu
               </button>
             </div>
 
@@ -6684,7 +6347,7 @@ export default function AdminDashboard() {
                   cursor: tourStep === 0 ? 'not-allowed' : 'pointer' 
                 }}
               >
-                ⬅️ Anterior
+                Anterior
               </button>
 
               <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 600 }}>
@@ -6702,7 +6365,7 @@ export default function AdminDashboard() {
                   fontWeight: 800, 
                   fontSize: '0.9rem', 
                   cursor: 'pointer',
-                  boxShadow: '0 0 15px rgba(255, 77, 0, 0.4)',
+                  boxShadow: '0 0 15px rgb(var(--primary-rgb) / 0.4)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px'
