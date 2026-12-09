@@ -6,7 +6,9 @@
 // Enquanto um link estiver vazio, aquele ciclo do plano não aparece para compra.
 export const CAKTO_DEZ = {
   mensal: 'https://pay.cakto.com.br/vpvqqaa', // FireCheck Até 10 pessoas - Mensal
-  anual: 'https://pay.cakto.com.br/3aj7nh6', // FireCheck Até 10 pessoas - Anual
+  // Checkout próprio do anual (banner "um erro pego já paga o anual", sem cronômetro), 09/12/2026.
+  // Mesma oferta da Cakto; o 3aj7nh6 sem o _1437517 abre o Checkout Principal.
+  anual: 'https://pay.cakto.com.br/3aj7nh6_1437517', // FireCheck Até 10 pessoas - Anual
 };
 
 // O que a página mostra. Mudou o preço, mudar junto a oferta na Cakto e conferir o total
