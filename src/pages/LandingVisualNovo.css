@@ -194,3 +194,8 @@
 }
 /* celular: o preço vem antes da lista do que vem no plano */
 @media (max-width: 899px) { .lp-oferta .lp-escolha { order: -1; } }
+/* anual: "por apenas R$ 41,42/mês" grande, economia em destaque, valor cheio pequeno */
+.lp-plano-apenas { margin: 10px 0 -4px; font-size: 13px; color: #9A9AA5; }
+.lp-plano-unico:not(.sec) .pr b { font-size: 48px; color: #fff; }
+.lp-plano-eco { font-size: 15px; padding: 8px 12px; }
+.lp-plano-cheio { margin: 10px 0 0; font-size: 12px; line-height: 1.4; color: #8A8A94; }
