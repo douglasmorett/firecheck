@@ -9646,9 +9646,12 @@ Responda APENAS com JSON válido.`;
       // Visitas: created_at já é hora de São Paulo (default da tabela).
       const { rows: visitas } = await pool.query(`
         SELECT EXTRACT(EPOCH FROM (last_updated_at - created_at))::int AS seg,
-               clicked_button, checkout_plan, clicou_planos, clicou_whatsapp, anuncio, deu_play, video_ate_o_fim
+               clicked_button, checkout_plan, clicou_planos, clicou_whatsapp, anuncio, deu_play, video_ate_o_fim,
+               to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || '-03:00' AS quando,
+               (last_updated_at >= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '2 minutes') AS agora
           FROM quiz_responses
          WHERE last_step = 0 AND created_at::date BETWEEN $1::date AND $2::date
+         ORDER BY created_at DESC
       `, [de, ate]);
       // Planos: o "Assinar" guarda plano_ciclo. Antes disso só havia o nome do botão
       // (sem o ciclo): esses cliques entram como "_sem_ciclo".
@@ -9658,6 +9661,16 @@ Responda APENAS com JSON válido.`;
       // Quem clicou em algo é gente, mesmo saindo antes de 10 s (o Assinar sai da página na hora).
       const ficaram = visitas.filter(v => v.seg >= 10 || planoDaVisita(v) || v.clicou_planos || v.clicou_whatsapp || v.clicked_button);
       const tempos = ficaram.map(v => Math.min(v.seg, 7200));
+      // Pedido do Douglas (09/12): o painel da Precificação mostra quem está na página agora, a mediana do tempo e as últimas visitas.
+      const ordenados = [...tempos].sort((a, b) => a - b);
+      const meio = Math.floor(ordenados.length / 2);
+      const tempoMedianaSeg = !ordenados.length ? 0 : ordenados.length % 2 ? ordenados[meio] : Math.round((ordenados[meio - 1] + ordenados[meio]) / 2);
+      const noSiteAgora = visitas.filter(v => v.agora).length;
+      const ultimasVisitas = visitas.slice(0, 80).map(v => ({
+        quando: v.quando, seg: Math.min(Math.max(v.seg, 0), 7200), anuncio: v.anuncio || null,
+        play: !!(v.deu_play || /^video_(play|fim)$/.test(v.clicked_button || '')), fim: !!v.video_ate_o_fim,
+        planos: !!(v.clicou_planos || v.checkout_plan), checkout: !!v.checkout_plan, zap: !!v.clicou_whatsapp,
+      }));
       const porPlano = {};
       const linha = (k) => (porPlano[k] ||= { cliques: 0, compras: 0, valor: 0 });
       // Por anúncio: o nome vem do utm_content (visitas) e da URL do checkout gravada pela Cakto (compras).
@@ -9756,6 +9769,7 @@ Responda APENAS com JSON válido.`;
         acessos: visitas.length,
         ficaram: ficaram.length,
         tempoMedioSeg: tempos.length ? Math.round(tempos.reduce((a, b) => a + b, 0) / tempos.length) : 0,
+        tempoMedianaSeg, noSiteAgora, ultimasVisitas,
         deramPlay, videoAteOFim, viramPlanos, checkout, whatsapp, porPlano, porAnuncio, comprasOk, ...vendas,
       });
     }
