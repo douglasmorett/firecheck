@@ -9619,9 +9619,24 @@ Responda APENAS com JSON válido.`;
     // Funil: acessos → ficaram 10 s ou mais → viram os planos → foram ao checkout
     // (o "Assinar" leva direto à Cakto) → compraram (webhook da Cakto, webhook_logs).
     if (url.includes('/api/conversao-do-site')) {
-      const quemVe = await autenticarComLojaAtual(req);
-      if (!quemVe) return res.status(401).json({ error: 'Token inválido ou ausente.' });
-      if (quemVe.role !== 'master') return res.status(403).json({ error: 'Sem permissão para esta ação.' });
+      // O painel da Precificação, no FireHub, também lê estes números (aba FireCheck, 09/12/2026).
+      // Ele manda um passe de 60 s assinado com o segredo dele; quem confere o passe é o
+      // próprio FireHub (endereço fixo), então não existe chave nova guardada aqui.
+      const passe = String(req.headers['x-passe-do-firehub'] || '');
+      let doPainelFirehub = false;
+      if (/^\d{10,13}\.[a-f0-9]{64}$/.test(passe)) {
+        try {
+          const r = await fetch('https://firehubfood.com.br/api/painel-precificacao/passe', {
+            headers: { 'x-passe-do-firehub': passe }, signal: AbortSignal.timeout(5000),
+          });
+          doPainelFirehub = r.ok && (await r.json())?.ok === true;
+        } catch { doPainelFirehub = false; }
+      }
+      if (!doPainelFirehub) {
+        const quemVe = await autenticarComLojaAtual(req);
+        if (!quemVe) return res.status(401).json({ error: 'Token inválido ou ausente.' });
+        if (quemVe.role !== 'master') return res.status(403).json({ error: 'Sem permissão para esta ação.' });
+      }
       const diaSP = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
       const hojeSP = diaSP(Date.now());
       const dia = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : hojeSP);
