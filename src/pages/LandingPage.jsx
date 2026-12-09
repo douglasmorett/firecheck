@@ -19,9 +19,9 @@ import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT
 
 // A dor com a conta à mostra (exemplo, não dado de cliente): cada uma passa do plano anual.
 const CONTAS = [
-  { dor: 'Quanto você perde toda vez que o funcionário deixa a geladeira aberta e ninguém te avisa?', valor: 600, calc: '15 kg de carne a R$ 40 o quilo, no lixo', cura: 'a temperatura entra no checklist de fechamento, com foto. Ninguém fez? O aviso chega no seu WhatsApp na hora.' },
-  { dor: 'Quanto você perde toda vez que a comida vai para o lixo e ninguém anota?', valor: 600, calc: 'R$ 20 por dia, durante 30 dias: só um mês', cura: 'todo descarte é registrado com foto, motivo e valor. Você vê para onde vai o dinheiro e corta na raiz.' },
-  { dor: 'Quanto você perde toda vez que dá um comando e, quando chega na loja, não foi cumprido?', valor: 900, calc: 'mandou fazer o pedido, ninguém fez, e o produto acabou no sábado: 30 pedidos de R$ 30 perdidos', cura: 'cada tarefa tem hora para ser feita, com foto. Passou da hora e ninguém fez? Você fica sabendo no WhatsApp antes de virar prejuízo.' },
+  { dor: 'Quanto você perde toda vez que o funcionário deixa a geladeira aberta e ninguém te avisa?', valor: 583.70, calc: '13 kg de carne a R$ 44,90 o quilo, no lixo', cura: 'a temperatura entra no checklist de fechamento, com foto. Ninguém fez? O aviso chega no seu WhatsApp na hora.' },
+  { dor: 'Quanto você perde toda vez que a comida vai para o lixo e ninguém anota?', valor: 520.50, calc: 'R$ 17,35 por dia, durante 30 dias: só um mês', cura: 'todo descarte é registrado com foto, motivo e valor. Você vê para onde vai o dinheiro e corta na raiz.' },
+  { dor: 'Quanto você perde toda vez que dá um comando e, quando chega na loja, não foi cumprido?', valor: 942.30, calc: 'mandou fazer o pedido, ninguém fez, e o produto acabou no sábado: 27 pedidos de R$ 34,90 perdidos', cura: 'cada tarefa tem hora para ser feita, com foto. Passou da hora e ninguém fez? Você fica sabendo no WhatsApp antes de virar prejuízo.' },
 ];
 
 // O mesmo texto em todo botão que rola até o preço (só os do plano levam ao pagamento).
@@ -490,7 +490,7 @@ export default function LandingPage() {
       <section className="lp-sec" id="pricing">
         <div className="lp-in lp-precos">
           <h2>Um plano. <em>Tudo incluso.</em></h2>
-          <p className="lp-sub-centro">Para equipes de até 10 pessoas, com tudo o que o FireCheck faz. Um freezer salvo já paga o ano inteiro.</p>
+          <p className="lp-sub-centro">Para equipes de até 10 pessoas, com tudo o que o FireCheck faz. Uma geladeira salva já paga o ano inteiro.</p>
           <div className="lp-oferta">
             <div className="lp-inclui">
               <h3>Tudo o que vem no plano</h3>
