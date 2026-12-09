@@ -9663,7 +9663,9 @@ Responda APENAS com JSON válido.`;
       // Por anúncio: o nome vem do utm_content (visitas) e da URL do checkout gravada pela Cakto (compras).
       const SEM_ANUNCIO = 'Sem anúncio (direto, Google, orgânico)';
       const porAnuncio = {};
-      const doAnuncio = (k) => (porAnuncio[k || SEM_ANUNCIO] ||= { acessos: 0, checkout: 0, compras: 0, valor: 0 });
+      // O utm_content chega às vezes ainda codificado ("AD1+%E2%80%94+V+Fez+mesmo"): decodifica para juntar com o nome.
+      const nomeDoAnuncio = (k) => { if (!k) return null; try { return decodeURIComponent(String(k).replace(/\+/g, ' ')).trim(); } catch { return String(k); } };
+      const doAnuncio = (k) => (porAnuncio[nomeDoAnuncio(k) || SEM_ANUNCIO] ||= { acessos: 0, checkout: 0, compras: 0, valor: 0 });
       let checkout = 0, viramPlanos = 0, whatsapp = 0, deramPlay = 0, videoAteOFim = 0;
       for (const v of visitas) {
         const p = planoDaVisita(v);
