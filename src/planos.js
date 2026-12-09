@@ -1,11 +1,22 @@
-// Ofertas da Cakto do plano "Até 10 pessoas" (R$ 67/mês).
-// PREENCHER com os links da Cakto. O nome do PRODUTO na Cakto precisa ter
-// "10 pessoas" (ex.: "FireCheck Até 10 pessoas"): é por ele que o webhook
+// O plano à venda no site: "Até 10 pessoas" (Douglas 09/12/2026: um plano só,
+// R$ 67 no mensal e R$ 497 no anual; mais de 10 pessoas vai para o WhatsApp).
+// O nome da OFERTA na Cakto precisa ter "10 pessoas" e, no anual, "anual"
+// (ex.: "FireCheck Até 10 pessoas - Anual"): é por ele que o webhook
 // reconhece o plano (api/index.js, detectedPlan = checklists10_*).
 // Enquanto um link estiver vazio, aquele ciclo do plano não aparece para compra.
 export const CAKTO_DEZ = {
-  mensal: 'https://pay.cakto.com.br/vpvqqaa', // FireCheck Até 10 pessoas - Mensal (R$ 67)
-  anual: 'https://pay.cakto.com.br/3aj7nh6', // FireCheck Até 10 pessoas - Anual (R$ 564/ano)
+  mensal: 'https://pay.cakto.com.br/vpvqqaa', // FireCheck Até 10 pessoas - Mensal
+  anual: 'https://pay.cakto.com.br/3aj7nh6', // FireCheck Até 10 pessoas - Anual
 };
+
+// O que a página mostra. Mudou o preço, mudar junto a oferta na Cakto e conferir o total
+// no checkout: a Cakto soma R$ 0,99 de taxa de serviço por cima da oferta (conferido em
+// 09/12/2026: a oferta de R$ 67,00 fecha em R$ 67,99).
+export const PRECO_DEZ = { mensal: 67, anual: 497 };
+export const ANUAL_POR_MES = PRECO_DEZ.anual / 12;                    // 41,42
+export const ECONOMIA_ANUAL = PRECO_DEZ.mensal * 12 - PRECO_DEZ.anual; // 307
+export const DESCONTO_ANUAL_PCT = Math.round((ECONOMIA_ANUAL / (PRECO_DEZ.mensal * 12)) * 100); // 38
+
+export const reais = (v) => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
 
 export const temPlanoDez = (ciclo) => Boolean(CAKTO_DEZ[ciclo]);

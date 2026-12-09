@@ -141,3 +141,56 @@
   70%, 100% { box-shadow: 0 16px 30px -14px rgb(var(--primary-rgb) / .7), 0 0 0 14px rgb(var(--primary-rgb) / 0); }
 }
 @media (prefers-reduced-motion: reduce) { .lp-cta, .lp-fixa button { animation: none !important; } }
+
+/* 09/12/2026: plano único, botão por seção e faixa de garantia (como na página da calculadora) */
+.lp-botao-secao { margin-top: 22px; display: flex; justify-content: center; }
+.lp-botao-secao .lp-cta { width: 100%; max-width: 360px; }
+.lp-oferta { display: grid; gap: 22px; margin-top: 26px; text-align: left; }
+.lp-inclui h3 { font-size: 18px; font-weight: 700; letter-spacing: -.02em; margin: 0 0 6px; }
+.lp-inclui ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.lp-inclui li { display: flex; gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--lp-fio); }
+.lp-inclui li i { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: var(--lp-r); background: rgb(var(--primary-rgb) / .10); color: var(--lp-p); }
+.lp-inclui li span { font-size: 13.5px; color: var(--lp-mu); line-height: 1.35; }
+.lp-inclui li b { display: block; font-size: 15px; color: var(--lp-tx); font-weight: 600; }
+.lp-escolha .lp-troca { margin: 0 0 22px; max-width: none; }
+.lp-plano-unico { padding-top: 28px; }
+.lp-plano-mes { font-size: 14px; color: #9A9AA5; margin: 6px 0 0; line-height: 1.4; }
+.lp-plano-unico.sec .lp-plano-mes { color: var(--lp-mu); }
+.lp-plano-mes b { color: inherit; }
+.lp-plano-unico:not(.sec) .lp-plano-mes b { color: #fff; }
+.lp-plano-eco { display: inline-flex; gap: 6px; margin: 12px 0 0; padding: 6px 10px; border-radius: 3px; background: rgb(14 159 110 / .16); color: #34D399; font-size: 13px; font-weight: 500; }
+.lp-plano-eco b { font-weight: 700; }
+.lp-plano-unico .lp-cta { width: 100%; margin-top: 18px; }
+.lp-plano-troca { display: block; width: 100%; margin-top: 12px; background: none; border: 0; color: var(--lp-mu); font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.lp-plano-troca b { color: var(--lp-ok); }
+.lp-mais { margin: 22px 0 0; font-size: 14px; color: var(--lp-mu); text-align: center; }
+.lp-mais a { color: var(--lp-tx); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.lp-garantia { display: flex; flex-direction: column; align-items: center; gap: 22px; text-align: center; }
+.lp-garantia h2 { margin: 4px 0 0; }
+.lp-garantia .lp-lead { margin-left: auto; margin-right: auto; }
+.lp-garantia .lp-lead b { color: #fff; }
+.lp-olho { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--lp-p); }
+@media (min-width: 900px) {
+  .lp-oferta { grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; max-width: 920px; margin-left: auto; margin-right: auto; margin-top: 36px; }
+  .lp-botao-secao .lp-cta { width: auto; padding: 8px 40px; }
+  .lp-garantia { flex-direction: row; text-align: left; gap: 40px; max-width: 860px; }
+  .lp-garantia .lp-lead { margin-left: 0; }
+}
+
+/* Faça a conta: dor, valor com a conta aberta e a cura */
+.lp-contas { display: grid; gap: 14px; margin-top: 22px; }
+.lp-conta { background: #fff; border-radius: var(--lp-rc); box-shadow: var(--lp-moldura); padding: 18px 18px 16px; display: flex; flex-direction: column; }
+.lp-conta-dor { font-size: 15px; font-weight: 600; color: var(--lp-tx); line-height: 1.3; }
+.lp-conta-valor { font-size: 34px; font-weight: 700; letter-spacing: -.04em; color: #DC2626; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.lp-conta-calc { font-size: 12.5px; color: var(--lp-mu); }
+.lp-conta p { font-size: 14px; line-height: 1.45; color: #4B5563; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--lp-fio); }
+.lp-conta p b { color: var(--lp-ok); }
+.lp-conta-fecho { margin: 20px 0 0; font-size: 17px; color: var(--lp-tx); text-align: center; }
+.lp-conta-fecho b { color: var(--lp-p); }
+#conta .lp-nota { text-align: center; }
+@media (min-width: 900px) {
+  .lp-contas { grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 30px; }
+  .lp-conta-fecho { font-size: 20px; }
+}
+/* celular: o preço vem antes da lista do que vem no plano */
+@media (max-width: 899px) { .lp-oferta .lp-escolha { order: -1; } }

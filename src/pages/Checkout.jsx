@@ -10,7 +10,7 @@ import { CAKTO_DEZ } from '../planos';
 // escolhe um plano aqui antes de preencher os dados.
 const PLANOS = {
   checklists10_mensal: { nome: 'Até 10 pessoas', preco: 'R$ 67/mês' },
-  checklists10_anual: { nome: 'Até 10 pessoas (anual)', preco: 'R$ 564/ano' },
+  checklists10_anual: { nome: 'Até 10 pessoas (anual)', preco: 'R$ 497/ano' },
   checklists_mensal: { nome: 'Até 30 pessoas', preco: 'R$ 149/mês' },
   checklists_anual: { nome: 'Até 30 pessoas (anual)', preco: 'R$ 1.164/ano' },
 };
@@ -99,7 +99,7 @@ export default function Checkout() {
             external_id: String(data.user.id)
           });
 
-          window.fbq('trackSingle', '1475446081169882', 'InitiateCheckout', { content_name: plan, currency: 'BRL', value: ({ checklists10_mensal: 67, checklists10_anual: 564, checklists_mensal: 149, checklists_anual: 1164 })[plan] || 0 }, { eventID: eventId });
+          window.fbq('trackSingle', '1475446081169882', 'InitiateCheckout', { content_name: plan, currency: 'BRL', value: ({ checklists10_mensal: 67, checklists10_anual: 497, checklists_mensal: 149, checklists_anual: 1164 })[plan] || 0 }, { eventID: eventId });
         }
 
 
@@ -168,14 +168,14 @@ export default function Checkout() {
   if (escolherPlano) {
     const opcoes = [
       ...(CAKTO_DEZ.mensal ? [['checklists10_mensal', 'Até 10 pessoas', 'R$ 67/mês']] : []),
-      ...(CAKTO_DEZ.anual ? [['checklists10_anual', 'Até 10 pessoas, anual', 'R$ 564/ano']] : []),
-      ['checklists_mensal', 'Até 30 pessoas', 'R$ 149/mês'],
-      ['checklists_anual', 'Até 30 pessoas, anual', 'R$ 1.164/ano'],
+      ...(CAKTO_DEZ.anual ? [['checklists10_anual', 'Até 10 pessoas, anual', 'R$ 497/ano']] : []),
+      // Um plano só à venda desde 09/12/2026 (Douglas). Os links do de 30 pessoas continuam em
+      // LINK_DIRETO para anúncio e link antigos não darem erro.
     ];
     return (
       <div className="page-container animate-fade" style={{ maxWidth: '640px', margin: '0 auto', padding: isMobile ? '20px 16px' : '40px 20px' }}>
         <h1 className="page-title" style={{ marginBottom: '6px' }}>Escolha seu plano</h1>
-        <p style={{ color: 'var(--text-muted)', marginBottom: '24px' }}>Todos têm tudo do FireCheck. Garantia de 7 dias: não gostou, devolvemos.</p>
+        <p style={{ color: 'var(--text-muted)', marginBottom: '24px' }}>Tudo do FireCheck, para até 10 pessoas. Garantia de 7 dias: não gostou, devolvemos.</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {opcoes.map(([id, nome, preco]) => (
             <button key={id} type="button" className="card" onClick={() => navigate(`/checkout?plan=${id}`)}

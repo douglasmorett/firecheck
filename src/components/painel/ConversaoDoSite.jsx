@@ -8,7 +8,7 @@ import { BarraLuz } from './Painel';
 
 const PLANOS = [
   ['checklists10_mensal', 'Até 10 pessoas · mensal', 'R$ 67/mês'],
-  ['checklists10_anual', 'Até 10 pessoas · anual', 'R$ 564/ano'],
+  ['checklists10_anual', 'Até 10 pessoas · anual', 'R$ 497/ano'],
   ['checklists_mensal', 'Até 30 pessoas · mensal', 'R$ 149/mês'],
   ['checklists_anual', 'Até 30 pessoas · anual', 'R$ 1.164/ano'],
 ];
@@ -127,7 +127,7 @@ export default function ConversaoDoSite() {
 
           <div className="fc-conv-mini">
             <div className="card"><span className="fc-olho-rot">Tempo médio no site</span><b className="mono">{tempo(d.tempoMedioSeg)}</b><small>de quem ficou 10 s ou mais</small></div>
-            <div className="card"><span className="fc-olho-rot">Chamaram no WhatsApp</span><b className="mono">{d.whatsapp}</b><small>dúvida ou mais de 30 pessoas</small></div>
+            <div className="card"><span className="fc-olho-rot">Chamaram no WhatsApp</span><b className="mono">{d.whatsapp}</b><small>dúvida ou mais de 10 pessoas</small></div>
             <div className="card"><span className="fc-olho-rot">Pix ou boleto gerado</span><b className="mono">{d.pixGerado}</b><small>na Cakto, ainda sem pagar</small></div>
             <div className="card"><span className="fc-olho-rot">Abandonaram o checkout</span><b className="mono">{d.abandonos}</b><small>a Cakto avisa quando desiste</small></div>
             <div className="card"><span className="fc-olho-rot">Renovações</span><b className="mono">{d.renovacoes}</b><small>{reais(d.valorRenovacoes)} · não entram na taxa</small></div>

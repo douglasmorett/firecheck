@@ -5,10 +5,27 @@ import { anuncioDaOrigem } from '../afiliado';
 import './LandingPage.css';
 import './LandingVisualNovo.css';
 import { DemoModulo, IlustraPasso } from './DemoModulos';
+import { ClipboardCheck, Users, MessageCircle, Truck, FileText, Headset } from 'lucide-react';
+import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, reais } from '../planos';
 
 // Página inicial do site (firecheckapp.com.br), feita para o celular primeiro:
 // quem chega pelo anúncio vê a promessa, o vídeo e o botão sem rolar, e a barra
-// fixa no pé mantém o "Ver planos" à mão até o fim da página.
+// fixa no pé mantém o botão à mão até o fim da página.
+//
+// 09/12/2026 (Douglas: "só 1 plano de 67 para até 10 pessoas e o anual 497", na régua do
+// Kevones e da página da calculadora): um plano só, chave Mensal/Anual abrindo no anual
+// com o valor de verdade; um texto de botão só, repetido no fim de cada seção; faixa de
+// garantia; mais de 10 pessoas vira uma linha para o WhatsApp, sem cartão concorrente.
+
+// A dor com a conta à mostra (exemplo, não dado de cliente): cada uma passa do plano anual.
+const CONTAS = [
+  { dor: 'O freezer ficou desligado na madrugada', valor: 600, calc: '15 kg de carne a R$ 40 o quilo, no lixo', cura: 'a temperatura entra no checklist de fechamento, com foto. Ninguém fez? O aviso chega no seu WhatsApp na hora.' },
+  { dor: 'Comida jogada fora sem ninguém anotar', valor: 600, calc: 'R$ 20 por dia, durante 30 dias: só um mês', cura: 'todo descarte é registrado com foto, motivo e valor. Você vê para onde vai o dinheiro e corta na raiz.' },
+  { dor: 'O produto acabou no meio do sábado', valor: 900, calc: '30 pedidos perdidos de R$ 30, num dia só', cura: 'a equipe conta o estoque pelo celular e a lista do que está abaixo do mínimo chega no seu WhatsApp antes de faltar.' },
+];
+
+// O mesmo texto em todo botão que rola até o preço (só os do plano levam ao pagamento).
+const CTA = 'Quero o FireCheck';
 
 const EMPRESAS = [
   ['logo_grupo_tavares', 'Grupo Tavares', 'Alimentação & Restaurantes'],
@@ -142,7 +159,7 @@ function Modulos({ onTestar }) {
             <h3>{m.titulo}</h3>
             <p>{m.texto}</p>
             <ul>{m.itens.map((i) => <li key={i}>{i}</li>)}</ul>
-            <button className="lp-cta" onClick={() => onTestar(`Módulo ${m.nome}: ver planos`)}>Ver planos</button>
+            <button className="lp-cta" onClick={() => onTestar(`Módulo ${m.nome}: ver planos`)}>{CTA}</button>
           </div>
           <DemoModulo id={m.id} />
         </div>
@@ -153,15 +170,83 @@ function Modulos({ onTestar }) {
 
 const FAQ = [
   ['Preciso montar tudo sozinho?', 'Não. Depois de assinar, chame a gente no WhatsApp e mande sua rotina do jeito que tiver (foto do papel, áudio ou lista): montamos os checklists com você.'],
-  ['E se eu não gostar?', 'Você tem 7 dias de garantia: pede o cancelamento pelo WhatsApp e devolvemos o valor. Depois disso, cancela quando quiser, sem multa.'],
+  ['Como eu recebo o acesso?', 'Na hora. Assim que o pagamento passa, a senha chega no WhatsApp e no e-mail que você usou na compra.'],
   ['Funciona no celular da minha equipe?', 'Sim: Android, iPhone e pelo navegador. Você acompanha pelo celular ou pelo computador.'],
   ['Como chega o aviso no WhatsApp?', 'Você conecta o WhatsApp da sua empresa lendo um QR Code. Os avisos saem desse número para você e para quem você cadastrar.'],
   ['A IA confere mesmo a foto?', 'Sim. Ela compara a foto com o que a tarefa pede e escreve o motivo quando reprova. O funcionário refaz e manda de novo.'],
-  ['Posso cancelar quando quiser?', 'Pode. Sem fidelidade e sem multa no plano mensal.'],
+  ['Tenho mais de 10 pessoas. E agora?', 'Chame a gente no WhatsApp: montamos o preço pelo tamanho da sua equipe ou da sua rede.'],
+  ['E se eu não gostar?', 'Você tem 7 dias de garantia: pede o cancelamento pelo WhatsApp e devolvemos o valor. Depois disso, cancela quando quiser, sem multa.'],
+  ['Posso cancelar quando quiser?', 'Pode. Sem fidelidade e sem multa no plano mensal. No anual, ele só não renova.'],
 ];
 
+// Selo da garantia em SVG (o mesmo desenho da página da calculadora do FireHub): o prazo é
+// texto, então trocar a garantia é trocar DIAS aqui, na Cakto e nos textos, juntos.
+function SeloDeGarantia({ tamanho = 150 }) {
+  const DIAS = 7;
+  return (
+    <svg width={tamanho} height={tamanho} viewBox="0 0 200 200" role="img" aria-label={`Selo de garantia de ${DIAS} dias, ou seu dinheiro de volta`} style={{ flexShrink: 0, display: 'block', filter: 'drop-shadow(0 12px 26px rgba(0,0,0,.4))' }}>
+      <defs>
+        <linearGradient id="selo-ouro" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#F9E08B" /><stop offset=".5" stopColor="#D4A23A" /><stop offset="1" stopColor="#F3D27A" />
+        </linearGradient>
+        <path id="selo-arco-cima" d="M 34 100 A 66 66 0 0 1 166 100" />
+        <path id="selo-arco-baixo" d="M 30 100 A 70 70 0 0 0 170 100" />
+      </defs>
+      <circle cx="100" cy="100" r="96" fill="url(#selo-ouro)" />
+      <circle cx="100" cy="100" r="86" fill="#111827" />
+      <circle cx="100" cy="100" r="80" fill="none" stroke="url(#selo-ouro)" strokeWidth="2" strokeDasharray="3 4" />
+      <text fontSize="17" fontWeight="900" fill="url(#selo-ouro)" letterSpacing="3" fontFamily="Arial, sans-serif"><textPath href="#selo-arco-cima" startOffset="50%" textAnchor="middle">GARANTIA</textPath></text>
+      <text x="100" y="128" textAnchor="middle" fontSize="78" fontWeight="900" fill="url(#selo-ouro)" fontFamily="Arial, sans-serif">{DIAS}</text>
+      <text x="100" y="150" textAnchor="middle" fontSize="16" fontWeight="900" fill="#F9E08B" letterSpacing="2" fontFamily="Arial, sans-serif">DIAS</text>
+      <text fontSize="11" fontWeight="800" fill="#F3D27A" letterSpacing="1.5" fontFamily="Arial, sans-serif"><textPath href="#selo-arco-baixo" startOffset="50%" textAnchor="middle">DINHEIRO DE VOLTA</textPath></text>
+    </svg>
+  );
+}
+
+// O plano único numa chave Mensal / Anual, um cartão por vez, como na página da calculadora.
+// Abre no ANUAL (onde o Kevones faz a maior parte das vendas do produto de R$ 47/R$ 297)
+// e mostra o valor de verdade: o total do ano, quanto dá por mês e a economia.
+function EscolhaDoPlano({ ciclo, setCiclo, onAssinar }) {
+  const anual = ciclo === 'anual';
+  return (
+    <div className="lp-escolha">
+      <div className="lp-troca" role="tablist" aria-label="Plano">
+        <button role="tab" aria-selected={!anual} className={!anual ? 'on' : ''} onClick={() => setCiclo('mensal')}>Mensal</button>
+        <button role="tab" aria-selected={anual} className={anual ? 'on' : ''} onClick={() => setCiclo('anual')}>Anual · {DESCONTO_ANUAL_PCT}% off</button>
+      </div>
+      {anual ? (
+        <div className="lp-plano lp-plano-unico">
+          <span className="tag">{DESCONTO_ANUAL_PCT}% DE DESCONTO</span>
+          <h3>Plano anual</h3>
+          <div className="pr"><b>{reais(PRECO_DEZ.anual)}</b><span>/ano</span></div>
+          <p className="lp-plano-mes">Dá <b>{reais(ANUAL_POR_MES)}</b> por mês. À vista no Pix ou em até 12x no cartão.</p>
+          <p className="lp-plano-eco"><b>{reais(ECONOMIA_ANUAL)}</b> de economia no ano</p>
+          <ul>
+            <li>Até 10 pessoas na equipe</li>
+            <li>Preço travado por 12 meses</li>
+            <li>7 dias de garantia</li>
+          </ul>
+          <button className="lp-cta" onClick={() => onAssinar('Plano anual: assinar')}>Quero o plano anual</button>
+        </div>
+      ) : (
+        <div className="lp-plano lp-plano-unico sec">
+          <h3>Plano mensal</h3>
+          <div className="pr"><b>{reais(PRECO_DEZ.mensal)}</b><span>/mês</span></div>
+          <p className="lp-plano-mes">Sem fidelidade. Cancele quando quiser.</p>
+          <ul>
+            <li>Até 10 pessoas na equipe</li>
+            <li>7 dias de garantia</li>
+          </ul>
+          <button className="lp-cta" onClick={() => onAssinar('Plano mensal: assinar')}>Quero o plano mensal</button>
+          <button className="lp-plano-troca" onClick={() => setCiclo('anual')}>No anual você economiza <b>{reais(ECONOMIA_ANUAL)}</b>. Ver o anual</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const ZAP = 'https://wa.me/5522981118514?text=Olá,%20estou%20no%20site%20do%20FireCheck%20e%20gostaria%20de%20tirar%20uma%20dúvida.';
-const ZAP_30 = 'https://wa.me/5522981118514?text=Olá,%20tenho%20mais%20de%2030%20funcionários%20e%20gostaria%20de%20um%20plano%20personalizado%20do%20FireCheck.';
+const ZAP_MAIS_DE_10 = 'https://wa.me/5522981118514?text=Olá,%20tenho%20mais%20de%2010%20funcionários%20e%20gostaria%20de%20um%20plano%20personalizado%20do%20FireCheck.';
 
 // QR ilustrativo (desenho fixo, não é um código de verdade).
 function QrIlustrativo() {
@@ -178,7 +263,7 @@ function QrIlustrativo() {
 
 export default function LandingPage() {
   const navigate = useNavigate();
-  const [billingCycle, setBillingCycle] = useState('mensal'); // 'mensal' ou 'anual' — abre no mensal: o anúncio fala em R$ 67
+  const [billingCycle, setBillingCycle] = useState('anual'); // 'mensal' ou 'anual': abre no anual, como a calculadora (09/12/2026)
   const [videoTocando, setVideoTocando] = useState(false);
   const [videoAcabou, setVideoAcabou] = useState(false);
   const [barraVisivel, setBarraVisivel] = useState(false);
@@ -201,8 +286,16 @@ export default function LandingPage() {
   };
   // Sem teste grátis desde 21/11/2026 (Douglas): os botões levam aos planos, e os planos ao pagamento.
   const testar = (onde) => { try { handleTrackAndNavigate(onde, '#pricing'); } catch { /* só rastreio */ } document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' }); };
-  // O plano_ciclo vai junto para o painel de conversão (Master › Site Principal).
-  const assinar = (onde, plano) => handleTrackAndNavigate(onde, `/checkout?plan=${plano}_${billingCycle}`, `${plano}_${billingCycle}`);
+  // O plano_ciclo vai junto para o painel de conversão (Master › Site Principal), e o pixel
+  // recebe o InitiateCheckout com o valor do plano (antes o caminho direto para a Cakto não
+  // avisava a Meta de checkout nenhum, só a compra).
+  const assinar = (onde) => {
+    const plano = `checklists10_${billingCycle}`;
+    try { window.fbq?.('track', 'InitiateCheckout', { content_name: plano, currency: 'BRL', value: PRECO_DEZ[billingCycle] }); } catch { /* sem pixel: segue */ }
+    handleTrackAndNavigate(onde, `/checkout?plan=${plano}`, plano);
+  };
+  // Botão no fim de cada seção (como na calculadora): rola até o preço.
+  const BotaoDaSecao = ({ onde }) => <div className="lp-botao-secao"><button className="lp-cta" onClick={() => testar(onde)}>{CTA}</button></div>;
   const zapClicado = () => handleTrackAndNavigate('WhatsApp: dúvida', null);
   const irPara = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
 
@@ -239,8 +332,6 @@ export default function LandingPage() {
     handleTrackAndNavigate('video_play', null);
   };
 
-  const anual = billingCycle === 'anual';
-
   return (
     <div className="lp">
       <header className="lp-top">
@@ -248,7 +339,7 @@ export default function LandingPage() {
           <div className="lp-logo"><img src="/icon-192.png" alt="" /><span><b>Fire</b>Check</span></div>
           <nav className="lp-nav">
             <button className="lp-so-desk" onClick={() => irPara('como-funciona')}>Como funciona</button>
-            <button className="lp-so-desk" onClick={() => irPara('pricing')}>Planos</button>
+            <button className="lp-so-desk" onClick={() => irPara('pricing')}>Preço</button>
             <button className="lp-so-desk" onClick={() => navigate('/revenda')}>Revenda</button>
             <button className="lp-entrar" onClick={() => navigate('/login')}>Entrar</button>
           </nav>
@@ -263,8 +354,8 @@ export default function LandingPage() {
             <h1>Sua equipe faz. <em>A IA confere.</em> Você recebe no WhatsApp.</h1>
             <p className="lp-sub">Checklist, vistoria de frota, compras, estoque e perdas num app só. Foto pela câmera, inteligência artificial conferindo e o aviso no WhatsApp da sua empresa.</p>
             <div ref={heroCtaRef}>
-              <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>Ver planos · a partir de R$ 67/mês</button>
-              <p className="lp-fine">Garantia de 7 dias · cancela quando quiser · Android, iPhone e computador</p>
+              <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>{CTA}</button>
+              <p className="lp-fine">7 dias de garantia · sem fidelidade · Pix ou cartão · Android, iPhone e computador</p>
             </div>
           </div>
           <div className="lp-video">
@@ -307,6 +398,30 @@ export default function LandingPage() {
         </div>
       </div>
 
+      {/* Dor → cura → conta (Douglas 09/12/2026: "uma coisa que você achar de erro já equivale
+          a um ano do nosso plano, e sobra; bater na dor, na solução, na cura, em todas as páginas").
+          Os R$ são exemplo com a conta à mostra, nunca número medido de cliente. */}
+      <section className="lp-sec" id="conta">
+        <div className="lp-in">
+          <span className="lp-olho">Faça a conta</span>
+          <h2>Um erro que o FireCheck pega <em>já paga o ano inteiro.</em></h2>
+          <p className="lp-lead">O plano anual custa {reais(PRECO_DEZ.anual)}. Veja o que um descuido só custa:</p>
+          <div className="lp-contas">
+            {CONTAS.map((c) => (
+              <div className="lp-conta" key={c.dor}>
+                <span className="lp-conta-dor">{c.dor}</span>
+                <b className="lp-conta-valor">{reais(c.valor)}</b>
+                <small className="lp-conta-calc">{c.calc}</small>
+                <p><b>Com o FireCheck:</b> {c.cura}</p>
+              </div>
+            ))}
+          </div>
+          <p className="lp-conta-fecho">Pegou um desses uma vez só? <b>O ano já se pagou, e sobra.</b></p>
+          <p className="lp-nota">Exemplos com a conta aberta. Ponha os preços da sua loja: a conta fecha igual.</p>
+          <BotaoDaSecao onde="Conta: ver planos" />
+        </div>
+      </section>
+
       {/* A IA audita */}
       <section className="lp-sec lp-cinza">
         <div className="lp-in">
@@ -324,6 +439,7 @@ export default function LandingPage() {
           </div>
           <p className="lp-nota lp-arraste">← arraste para ver os 4 setores</p>
           <div className="lp-selos"><span>📷 Foto pela câmera</span><span>🕚 Hora e quem fez</span><span>🤖 Motivo escrito pela IA</span><span>🔁 Refazer na hora</span></div>
+          <BotaoDaSecao onde="IA audita: ver planos" />
         </div>
       </section>
 
@@ -347,6 +463,7 @@ export default function LandingPage() {
             <p className="lp-nota">Até 10 números extras, como sócio ou gerente. Você escolhe quais avisos cada um recebe.</p>
           </div>
         </div>
+        <div className="lp-in"><BotaoDaSecao onde="WhatsApp: ver planos" /></div>
       </section>
 
       {/* Módulos, um por um */}
@@ -362,63 +479,41 @@ export default function LandingPage() {
             <div className="lp-passo"><IlustraPasso n={3} /><i>3</i><div><b>Você recebe no WhatsApp</b><small>Reprovou, atrasou, concluiu, faltou estoque, teve descarte. E o painel guarda tudo com foto, hora e quem fez.</small></div></div>
           </div>
           <div className="lp-chips"><span>Restaurante e delivery</span><span>Franquia e rede</span><span>Padaria</span><span>Academia</span><span>Hotel</span><span>Frota</span><span>Clínica</span><span>Supermercado</span></div>
+          <BotaoDaSecao onde="Como funciona: ver planos" />
         </div>
       </section>
 
-      {/* Preço */}
+      {/* Preço: um plano só (09/12/2026) */}
       <section className="lp-sec" id="pricing">
         <div className="lp-in lp-precos">
-          <h2>Preço simples. <em>Garantia de 7 dias.</em></h2>
-          <p className="lp-sub-centro">Todos os planos têm tudo: IA, frota, compras, estoque, descarte e aviso no WhatsApp. O que muda é o tamanho da equipe.</p>
-          <div className="lp-troca" role="tablist">
-            <button className={!anual ? 'on' : ''} onClick={() => setBillingCycle('mensal')}>Mensal</button>
-            <button className={anual ? 'on' : ''} onClick={() => setBillingCycle('anual')}>Anual · economize até 35%</button>
+          <h2>Um plano. <em>Tudo incluso.</em></h2>
+          <p className="lp-sub-centro">Para equipes de até 10 pessoas, com tudo o que o FireCheck faz. Um freezer salvo já paga o ano inteiro.</p>
+          <div className="lp-oferta">
+            <div className="lp-inclui">
+              <h3>Tudo o que vem no plano</h3>
+              <ul>
+                <li><i><ClipboardCheck size={22} /></i><span><b>Checklists ilimitados</b>A IA monta e confere as fotos</span></li>
+                <li><i><Users size={22} /></i><span><b>Até 10 pessoas na equipe</b>Android, iPhone e computador</span></li>
+                <li><i><MessageCircle size={22} /></i><span><b>Avisos no WhatsApp</b>Saem do número da sua empresa</span></li>
+                <li><i><Truck size={22} /></i><span><b>Frota, compras e estoque</b>Descarte, perdas e ranking também</span></li>
+                <li><i><FileText size={22} /></i><span><b>PDF de cada checklist</b>Com foto, hora e quem fez</span></li>
+                <li><i><Headset size={22} /></i><span><b>A gente monta com você</b>Seus checklists, pelo WhatsApp</span></li>
+              </ul>
+            </div>
+            {CAKTO_DEZ[billingCycle] && <EscolhaDoPlano ciclo={billingCycle} setCiclo={setBillingCycle} onAssinar={assinar} />}
           </div>
-          <div className="lp-planos">
-            <div className="lp-plano sec">
-              <h3>Até 10 pessoas</h3>
-              <div className="pr"><b>R$ {anual ? '47' : '67'}</b><span>/mês{anual ? ' no anual' : ''}</span></div>
-              <div className="ex">{anual ? 'R$ 564 por ano (economiza R$ 240)' : 'Sem fidelidade'}</div>
-              <ul>
-                <li>Checklists ilimitados</li>
-                <li>Até 10 pessoas na equipe</li>
-                <li>IA monta e confere as fotos</li>
-                <li>Frota, compras, estoque, descarte e ranking</li>
-                <li>Avisos no WhatsApp da sua empresa</li>
-                <li>Relatório em PDF de cada checklist</li>
-                <li><b>A gente monta seus checklists com você pelo WhatsApp</b></li>
-              </ul>
-              <button className="lp-cta" onClick={() => assinar('Plano até 10 pessoas: assinar', 'checklists10')}>Assinar agora</button>
-              <p className="lp-fine">Garantia de 7 dias. Cancela quando quiser.</p>
-            </div>
-            <div className="lp-plano">
-              <span className="tag">MAIS ESCOLHIDO</span>
-              <h3>Até 30 pessoas</h3>
-              <div className="pr"><b>R$ {anual ? '97' : '149'}</b><span>/mês{anual ? ' no anual' : ''}</span></div>
-              <div className="ex">{anual ? 'R$ 1.164 por ano (economiza R$ 624)' : 'Sem fidelidade'}</div>
-              <ul>
-                <li>Checklists ilimitados</li>
-                <li>Até 30 pessoas na equipe</li>
-                <li>IA monta e confere as fotos</li>
-                <li>Frota, compras, estoque, descarte e ranking</li>
-                <li>Avisos no WhatsApp da sua empresa</li>
-                <li>Relatório em PDF de cada checklist</li>
-                <li><b>A gente monta seus checklists com você pelo WhatsApp</b></li>
-              </ul>
-              <button className="lp-cta" onClick={() => assinar('Plano até 30 pessoas: assinar', 'checklists')}>Assinar agora</button>
-              <p className="lp-fine">Garantia de 7 dias. Cancela quando quiser.</p>
-            </div>
-            <div className="lp-plano sec">
-              <h3>Mais de 30 pessoas</h3>
-              <div className="pr"><b className="txt">Sob medida</b></div>
-              <div className="ex">Preço pelo tamanho da sua rede</div>
-              <ul>
-                <li>Tudo dos outros planos</li>
-                <li>Várias lojas ou equipes grandes</li>
-                <li>A gente monta com você</li>
-              </ul>
-              <button className="lp-cta" onClick={() => handleTrackAndNavigate('Falar com consultor (Custom >30)', ZAP_30)}>Falar pelo WhatsApp</button>
-            </div>
+          <p className="lp-mais">Mais de 10 pessoas ou várias lojas? <a href={ZAP_MAIS_DE_10} target="_blank" rel="noopener noreferrer" onClick={() => handleTrackAndNavigate('Falar com consultor (mais de 10)', null)}>Fale com a gente no WhatsApp</a></p>
+        </div>
+      </section>
+
+      {/* Garantia em faixa própria */}
+      <section className="lp-sec lp-escuro">
+        <div className="lp-in lp-garantia">
+          <SeloDeGarantia />
+          <div>
+            <span className="lp-olho">Garantia de 7 dias</span>
+            <h2>Teste com tranquilidade.</h2>
+            <p className="lp-lead">Não gostou? Peça pelo WhatsApp em até 7 dias e devolvemos tudo, sem perguntar o motivo. <b>Sem fidelidade:</b> cancela quando quiser.</p>
           </div>
         </div>
       </section>
@@ -430,16 +525,17 @@ export default function LandingPage() {
           <div style={{ marginTop: 12 }}>
             {FAQ.map(([p, r]) => <details key={p}><summary>{p}</summary><p>{r}</p></details>)}
           </div>
+          <p className="lp-mais">Ficou com dúvida? <a href={ZAP} target="_blank" rel="noopener noreferrer" onClick={zapClicado}>Fale com a gente no WhatsApp</a></p>
         </div>
       </section>
 
       {/* Fechamento */}
       <section className="lp-sec lp-escuro lp-centro">
         <div className="lp-in" style={{ textAlign: 'center' }}>
-          <h2>Pare de descobrir <em>no dia seguinte.</em></h2>
+          <h2>Um erro pego <em>já paga o ano.</em> E sobra.</h2>
           <p className="lp-lead" style={{ margin: '8px auto 0' }}>Monte o primeiro checklist em 2 minutos. A equipe recebe hoje.</p>
-          <button className="lp-cta" onClick={() => testar('Rodapé: ver planos')}>Ver planos</button>
-          <p className="lp-fine" style={{ color: '#9CA3AF' }}>Garantia de 7 dias · firecheckapp.com.br</p>
+          <button className="lp-cta" onClick={() => testar('Rodapé: ver planos')}>{CTA}</button>
+          <p className="lp-fine" style={{ color: '#9CA3AF' }}>7 dias de garantia · sem fidelidade · Pix ou cartão</p>
         </div>
       </section>
 
@@ -449,9 +545,9 @@ export default function LandingPage() {
       </footer>
 
       <div className={`lp-fixa${barraVisivel ? ' on' : ''}`}>
-        <small><b>A partir de R$ 67/mês</b>garantia de 7 dias</small>
+        <small><b>{reais(ANUAL_POR_MES)}/mês no anual</b>ou {reais(PRECO_DEZ.mensal)} no mensal</small>
         <a className="lp-zap-mini" href={ZAP} target="_blank" rel="noopener noreferrer" aria-label="Tirar dúvida no WhatsApp" onClick={zapClicado}><svg viewBox="0 0 24 24" fill="currentColor"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.888-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.347-.272.297-1.04 1.016-1.04 2.479 0 1.463 1.065 2.876 1.213 3.074.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z" /></svg></a>
-        <button onClick={() => testar('Barra fixa: ver planos')}>Ver planos</button>
+        <button onClick={() => testar('Barra fixa: ver planos')}>{CTA}</button>
       </div>
 
       <a className="lp-zap" href={ZAP} target="_blank" rel="noopener noreferrer" title="Falar com o suporte pelo WhatsApp" aria-label="WhatsApp" onClick={zapClicado}>

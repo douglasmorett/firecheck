@@ -5814,7 +5814,7 @@ export default function AdminDashboard() {
                 )}
                 <optgroup label="Planos atuais">
                   <option value="checklists10_mensal">Só Checklists — até 10 pessoas, mensal (R$ 67/mês · até 10 colaboradores)</option>
-                  <option value="checklists10_anual">Só Checklists — até 10 pessoas, anual (12x R$ 47 · até 10 colaboradores)</option>
+                  <option value="checklists10_anual">Só Checklists — até 10 pessoas, anual (R$ 497/ano · até 10 colaboradores)</option>
                   <option value="checklists_mensal">Só Checklists — mensal (R$ 149/mês · até 30 colaboradores)</option>
                   <option value="checklists_anual">Só Checklists — anual (12x R$ 97 · até 30 colaboradores)</option>
                   <option value="combo_mensal">Combo Tudo em 1 — mensal (R$ 197/mês · até 50 colaboradores)</option>

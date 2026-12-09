@@ -25,7 +25,7 @@ export default function TermsOfUse() {
       title: '4. Pagamentos e Assinaturas',
       content: `O FireCheck oferece os seguintes planos, todos com checklists ilimitados:
 
-• Até 10 pessoas: R$ 67,00/mês ou R$ 564,00/ano
+• Até 10 pessoas: R$ 67,00/mês ou R$ 497,00/ano
 • Até 30 pessoas: R$ 149,00/mês ou R$ 1.164,00/ano
 • Acima de 30 pessoas: valor sob consulta
 • Módulos adicionais (como o Ponto) são contratados à parte, dentro do aplicativo
