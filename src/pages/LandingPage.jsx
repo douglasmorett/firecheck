@@ -144,7 +144,7 @@ function Modulos({ onTestar }) {
   const [ativo, setAtivo] = useState(DETALHES[0].id);
   const m = DETALHES.find((d) => d.id === ativo);
   return (
-    <section className="lp-sec" id="modulos">
+    <section className="lp-sec lp-cinza" id="modulos">
       <div className="lp-in">
         <h2>Tudo que a sua operação <em>precisa conferir.</em></h2>
         <p className="lp-lead">Um app só para checklist, estoque, compras, frota e perdas. Toque em cada um para ver como funciona.</p>
@@ -426,8 +426,25 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* A solução logo depois da dor (Douglas 09/12/2026: "diz que o FireCheck veio para resolver esse
+          problema e explica como funciona de forma prática e fácil"). */}
+      <section className="lp-sec lp-cinza" id="como-funciona">
+        <div className="lp-in">
+          <span className="lp-olho">Como funciona</span>
+          <h2>O FireCheck veio para <em>resolver esse problema.</em></h2>
+          <p className="lp-lead">Você não precisa estar na loja para saber se foi feito. Funciona assim, na prática:</p>
+          <div className="lp-passos">
+            <div className="lp-passo"><IlustraPasso n={1} /><i>1</i><div><b>Você fala o que tem que ser feito</b><small>Grave um áudio: "abertura às 8h: luzes, ar e bancada limpa com foto". A IA monta o checklist com horário. Prefere ajuda? A gente monta com você pelo WhatsApp.</small></div></div>
+            <div className="lp-passo"><IlustraPasso n={2} /><i>2</i><div><b>A equipe faz pelo celular, com foto</b><small>Na hora certa, a tarefa aparece no celular de quem tem que fazer. A foto sai na hora, pela câmera do app. Saiu do padrão? A IA reprova e pede para refazer.</small></div></div>
+            <div className="lp-passo"><IlustraPasso n={3} /><i>3</i><div><b>Você fica sabendo na hora, no WhatsApp</b><small>Passou da hora e ninguém fez? Reprovou? Faltou estoque? O aviso chega no seu WhatsApp e você resolve antes de virar prejuízo, não no dia seguinte.</small></div></div>
+          </div>
+          <div className="lp-sem"><span>Sem planilha</span><span>Sem ligar para a loja</span><span>Sem conferir foto por foto</span><span>No celular que a equipe já tem</span></div>
+          <BotaoDaSecao onde="Como funciona: ver planos" />
+        </div>
+      </section>
+
       {/* A IA audita */}
-      <section className="lp-sec lp-cinza">
+      <section className="lp-sec">
         <div className="lp-in">
           <h2>A IA audita <em>qualquer padrão.</em></h2>
           <p className="lp-lead">Foto tirada na hora, pela câmera do app. A IA compara com o que a tarefa pede e escreve o motivo quando reprova.</p>
@@ -472,20 +489,6 @@ export default function LandingPage() {
 
       {/* Módulos, um por um */}
       <Modulos onTestar={testar} />
-
-      {/* Como funciona */}
-      <section className="lp-sec lp-cinza" id="como-funciona">
-        <div className="lp-in">
-          <h2>Como funciona</h2>
-          <div className="lp-passos">
-            <div className="lp-passo"><IlustraPasso n={1} /><i>1</i><div><b>Fale o que tem que ser feito</b><small>Grave um áudio ou escreva. A IA monta o checklist com foto obrigatória e horário.</small></div></div>
-            <div className="lp-passo"><IlustraPasso n={2} /><i>2</i><div><b>A equipe faz pelo celular</b><small>Cada tarefa com foto pela câmera. A IA confere e reprova o que saiu do padrão.</small></div></div>
-            <div className="lp-passo"><IlustraPasso n={3} /><i>3</i><div><b>Você recebe no WhatsApp</b><small>Reprovou, atrasou, concluiu, faltou estoque, teve descarte. E o painel guarda tudo com foto, hora e quem fez.</small></div></div>
-          </div>
-          <div className="lp-chips"><span>Restaurante e delivery</span><span>Franquia e rede</span><span>Padaria</span><span>Academia</span><span>Hotel</span><span>Frota</span><span>Clínica</span><span>Supermercado</span></div>
-          <BotaoDaSecao onde="Como funciona: ver planos" />
-        </div>
-      </section>
 
       {/* Preço: um plano só (09/12/2026) */}
       <section className="lp-sec" id="pricing">
