@@ -6,7 +6,7 @@ import './LandingPage.css';
 import './LandingVisualNovo.css';
 import { DemoModulo, IlustraPasso } from './DemoModulos';
 import { ClipboardCheck, Users, MessageCircle, Truck, FileText, Headset } from 'lucide-react';
-import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, reais } from '../planos';
+import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, PARCELA_ANUAL_12X, reais } from '../planos';
 
 // Página inicial do site (firecheckapp.com.br), feita para o celular primeiro:
 // quem chega pelo anúncio vê a promessa, o vídeo e o botão sem rolar, e a barra
@@ -219,7 +219,7 @@ function EscolhaDoPlano({ ciclo, setCiclo, onAssinar }) {
           <span className="tag">{DESCONTO_ANUAL_PCT}% DE DESCONTO</span>
           <h3>Plano anual</h3>
           <div className="pr"><b>{reais(PRECO_DEZ.anual)}</b><span>/ano</span></div>
-          <p className="lp-plano-mes">Dá <b>{reais(ANUAL_POR_MES)}</b> por mês. À vista no Pix ou em até 12x no cartão.</p>
+          <p className="lp-plano-mes">Dá <b>{reais(ANUAL_POR_MES)}</b> por mês. À vista no Pix ou em até 12x de {reais(PARCELA_ANUAL_12X)} no cartão.</p>
           <p className="lp-plano-eco"><b>{reais(ECONOMIA_ANUAL)}</b> de economia no ano</p>
           <ul>
             <li>Até 10 pessoas na equipe</li>

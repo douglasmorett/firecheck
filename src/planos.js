@@ -17,6 +17,11 @@ export const ANUAL_POR_MES = PRECO_DEZ.anual / 12;                    // 41,42
 export const ECONOMIA_ANUAL = PRECO_DEZ.mensal * 12 - PRECO_DEZ.anual; // 307
 export const DESCONTO_ANUAL_PCT = Math.round((ECONOMIA_ANUAL / (PRECO_DEZ.mensal * 12)) * 100); // 38
 
+// A parcela que o checkout da Cakto mostra no cartão em 12x (os juros são do comprador).
+// As ofertas valem R$ 66,01 e R$ 496,01: com a taxa de R$ 0,99 da Cakto o total fecha em
+// R$ 67,00 e R$ 497,00, igual à página. Conferido em 09/12/2026; mudou o preço, conferir de novo.
+export const PARCELA_ANUAL_12X = 51.23;
+
 export const reais = (v) => 'R$ ' + v.toLocaleString('pt-BR', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
 
 export const temPlanoDez = (ciclo) => Boolean(CAKTO_DEZ[ciclo]);
