@@ -9706,9 +9706,7 @@ Responda APENAS com JSON válido.`;
           let p; try { p = typeof l.payload === 'string' ? JSON.parse(l.payload) : l.payload; } catch { continue; }
           if (!p || typeof p !== 'object') continue;
           const d = (p.data && typeof p.data === 'object') ? p.data : p;
-          // Hora do webhook, não o paidAt: a Cakto manda o paidAt com "-03:00" mas a hora vem 3 h atrás do relógio
-          // (as 11 vendas gravadas chegam sempre 3 h depois do paidAt), o que jogava a venda no horário e até no dia errado.
-          const quando = l.created_at || d.paidAt || d.createdAt;
+          const quando = d.paidAt || d.createdAt || l.created_at;
           const diaDaVenda = diaSP(quando);
           if (diaDaVenda < de || diaDaVenda > ate) continue;
           const evento = String(p.event || '').toLowerCase();
