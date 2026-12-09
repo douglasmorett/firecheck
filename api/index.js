@@ -9688,7 +9688,14 @@ Responda APENAS com JSON válido.`;
         if (!m) return null;
         try { return decodeURIComponent(m[1].replace(/\+/g, ' ')).trim().slice(0, 150) || null; } catch { return m[1].slice(0, 150); }
       };
-      const vendas = { compras: 0, valor: 0, lista: [], renovacoes: 0, valorRenovacoes: 0, pixGerado: 0, abandonos: 0, recusadas: 0, reembolsos: 0 };
+      // Origem da venda: de onde veio o clique para o checkout (utm_source do link). Anúncio nosso = utm_content preenchido
+      // ou utm_source de rede social; o resto é venda sem anúncio (ChatGPT, Google, indicação, link direto).
+      const fonteDaVenda = (d) => {
+        const m = JSON.stringify(d).match(/utm_source(?:"\s*:\s*"|=)([^"&]+)/i);
+        if (!m) return null;
+        try { return decodeURIComponent(m[1].replace(/\+/g, ' ')).trim().slice(0, 60) || null; } catch { return m[1].slice(0, 60); }
+      };
+      const vendas = { compras: 0, valor: 0, lista: [], listaRenovacoes: [], renovacoes: 0, valorRenovacoes: 0, pixGerado: 0, abandonos: 0, recusadas: 0, reembolsos: 0 };
       let comprasOk = true;
       try {
         const dias = Math.max(2, Math.round((Date.now() - new Date(`${de}T00:00:00-03:00`).getTime()) / 86400000) + 2);
@@ -9699,7 +9706,9 @@ Responda APENAS com JSON válido.`;
           let p; try { p = typeof l.payload === 'string' ? JSON.parse(l.payload) : l.payload; } catch { continue; }
           if (!p || typeof p !== 'object') continue;
           const d = (p.data && typeof p.data === 'object') ? p.data : p;
-          const quando = d.paidAt || d.createdAt || l.created_at;
+          // Hora do webhook, não o paidAt: a Cakto manda o paidAt com "-03:00" mas a hora vem 3 h atrás do relógio
+          // (as 11 vendas gravadas chegam sempre 3 h depois do paidAt), o que jogava a venda no horário e até no dia errado.
+          const quando = l.created_at || d.paidAt || d.createdAt;
           const diaDaVenda = diaSP(quando);
           if (diaDaVenda < de || diaDaVenda > ate) continue;
           const evento = String(p.event || '').toLowerCase();
@@ -9725,14 +9734,20 @@ Responda APENAS com JSON válido.`;
             linha(plano).compras++; linha(plano).valor += valor;
             const anuncio = anuncioDaVenda(d);
             doAnuncio(anuncio).compras++; doAnuncio(anuncio).valor += valor;
-            vendas.lista.push({ quando: new Date(quando).toISOString(), oferta: d.offer?.name || d.product?.name || 'Compra', plano, valor, metodo: d.paymentMethod || null, cliente: String(d.customer?.name || '').split(' ')[0] || null, anuncio });
-          } else if (tipo === 'renovacao') { vendas.renovacoes++; vendas.valorRenovacoes += valor; }
+            const fonte = fonteDaVenda(d);
+            const dosAnuncios = !!anuncio || /^(meta|facebook|fb|ig|instagram)/i.test(fonte || '');
+            vendas.lista.push({ quando: new Date(quando).toISOString(), oferta: d.offer?.name || d.product?.name || 'Compra', plano, valor, metodo: d.paymentMethod || null, cliente: String(d.customer?.name || '').split(' ')[0] || null, anuncio, fonte, dosAnuncios });
+          } else if (tipo === 'renovacao') {
+            vendas.renovacoes++; vendas.valorRenovacoes += valor;
+            vendas.listaRenovacoes.push({ quando: new Date(quando).toISOString(), valor, cliente: String(d.customer?.name || '').split(' ').slice(0, 2).join(' ') || null, oferta: d.offer?.name || d.product?.name || 'Renovação' });
+          }
           else if (tipo === 'pix') vendas.pixGerado++;
           else if (tipo === 'abandono') vendas.abandonos++;
           else if (tipo === 'recusada') vendas.recusadas++;
           else vendas.reembolsos++;
         }
         vendas.lista.sort((a, b) => b.quando.localeCompare(a.quando));
+        vendas.listaRenovacoes.sort((a, b) => b.quando.localeCompare(a.quando));
       } catch (erro) {
         comprasOk = false;
         console.warn('[CONVERSAO] webhook_logs indisponível:', erro?.message);
