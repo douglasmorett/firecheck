@@ -221,7 +221,7 @@ function EscolhaDoPlano({ ciclo, setCiclo, onAssinar }) {
           {/* Douglas 09/12/2026: em destaque o valor por mês e a economia; o valor cheio, pequeno. */}
           <h3>Plano anual</h3>
           <p className="lp-plano-apenas">por apenas</p>
-          {/* Os R$ 41,42 são no Pix (R$ 497 de uma vez): no cartão a Cakto põe juros e a parcela vai a R$ 51,23. */}
+          {/* Os R$ 24,75 são no Pix (R$ 297 de uma vez): no cartão a Cakto põe juros e a parcela vai a R$ 30,58. */}
           <div className="pr"><b>{reais(ANUAL_POR_MES)}</b><span>/mês no Pix</span></div>
           <p className="lp-plano-eco">Você economiza <b>{reais(ECONOMIA_ANUAL)}</b> no ano</p>
           <p className="lp-plano-cheio">No Pix, pago uma única vez: {reais(PRECO_DEZ.anual)}. No cartão: 12x de {reais(PARCELA_ANUAL_12X)}.</p>

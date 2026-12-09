@@ -636,7 +636,7 @@ const PLAN_LIMITS = {
   // checklists. Sem estas chaves, uma conta nesses planos caía no padrão de 300
   // e o cliente batia num limite que nunca lhe foi anunciado.
   'checklists_mensal': ILIMITADO, 'checklists_anual': ILIMITADO,
-  // Plano de entrada: até 10 colaboradores (R$ 67/mês), mesmos recursos.
+  // Plano de entrada: até 10 colaboradores (R$ 47/mês desde 09/12/2026), mesmos recursos.
   'checklists10_mensal': ILIMITADO, 'checklists10_anual': ILIMITADO,
   'combo_mensal': ILIMITADO, 'combo_anual': ILIMITADO,
   // "Só Ponto Eletrônico" não vende checklists ilimitados: o cliente compra o
@@ -663,7 +663,7 @@ function getPlanLimit(plan) {
 // Estes números são os da página de vendas, e o produto não pode entregar
 // menos do que anuncia:
 //
-//   Só Checklists 10 R$ 67/mês                 — até 10 colaboradores
+//   Só Checklists 10 R$ 47/mês                 — até 10 colaboradores
 //   Só Checklists    R$ 149/mês ou 12x R$ 97   — até 30 colaboradores
 //   Combo Tudo em 1  R$ 197/mês ou 12x R$ 167  — até 50 (bônus)
 //   Só Ponto         R$ 149/mês ou 12x R$ 97   — até 30 colaboradores

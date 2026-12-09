@@ -7,8 +7,8 @@ import { BarraLuz } from './Painel';
 // (Assinar leva direto à Cakto) → compraram (webhook da Cakto).
 
 const PLANOS = [
-  ['checklists10_mensal', 'Até 10 pessoas · mensal', 'R$ 67/mês'],
-  ['checklists10_anual', 'Até 10 pessoas · anual', 'R$ 497/ano'],
+  ['checklists10_mensal', 'Até 10 pessoas · mensal', 'R$ 47/mês'],
+  ['checklists10_anual', 'Até 10 pessoas · anual', 'R$ 297/ano'],
   ['checklists_mensal', 'Até 30 pessoas · mensal', 'R$ 149/mês'],
   ['checklists_anual', 'Até 30 pessoas · anual', 'R$ 1.164/ano'],
 ];

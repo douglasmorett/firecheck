@@ -9,8 +9,8 @@ import { CAKTO_DEZ } from '../planos';
 // Sem teste grátis desde 21/11/2026: quem chega sem plano (ou com o antigo ?plan=trial)
 // escolhe um plano aqui antes de preencher os dados.
 const PLANOS = {
-  checklists10_mensal: { nome: 'Até 10 pessoas', preco: 'R$ 67/mês' },
-  checklists10_anual: { nome: 'Até 10 pessoas (anual)', preco: 'R$ 497/ano' },
+  checklists10_mensal: { nome: 'Até 10 pessoas', preco: 'R$ 47/mês' },
+  checklists10_anual: { nome: 'Até 10 pessoas (anual)', preco: 'R$ 297/ano' },
   checklists_mensal: { nome: 'Até 30 pessoas', preco: 'R$ 149/mês' },
   checklists_anual: { nome: 'Até 30 pessoas (anual)', preco: 'R$ 1.164/ano' },
 };
@@ -99,7 +99,7 @@ export default function Checkout() {
             external_id: String(data.user.id)
           });
 
-          window.fbq('trackSingle', '1475446081169882', 'InitiateCheckout', { content_name: plan, currency: 'BRL', value: ({ checklists10_mensal: 67, checklists10_anual: 497, checklists_mensal: 149, checklists_anual: 1164 })[plan] || 0 }, { eventID: eventId });
+          window.fbq('trackSingle', '1475446081169882', 'InitiateCheckout', { content_name: plan, currency: 'BRL', value: ({ checklists10_mensal: 47, checklists10_anual: 297, checklists_mensal: 149, checklists_anual: 1164 })[plan] || 0 }, { eventID: eventId });
         }
 
 
@@ -167,8 +167,8 @@ export default function Checkout() {
 
   if (escolherPlano) {
     const opcoes = [
-      ...(CAKTO_DEZ.mensal ? [['checklists10_mensal', 'Até 10 pessoas', 'R$ 67/mês']] : []),
-      ...(CAKTO_DEZ.anual ? [['checklists10_anual', 'Até 10 pessoas, anual', 'R$ 497/ano']] : []),
+      ...(CAKTO_DEZ.mensal ? [['checklists10_mensal', 'Até 10 pessoas', 'R$ 47/mês']] : []),
+      ...(CAKTO_DEZ.anual ? [['checklists10_anual', 'Até 10 pessoas, anual', 'R$ 297/ano']] : []),
       // Um plano só à venda desde 09/12/2026 (Douglas). Os links do de 30 pessoas continuam em
       // LINK_DIRETO para anúncio e link antigos não darem erro.
     ];
