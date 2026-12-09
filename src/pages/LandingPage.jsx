@@ -25,7 +25,8 @@ const CONTAS = [
 ];
 
 // O mesmo texto em todo botão que rola até o preço (só os do plano levam ao pagamento).
-const CTA = 'Quero o FireCheck';
+// Douglas 09/12/2026: o cliente quer a solução, não o produto ("Quero o FireCheck" saiu).
+const CTA = 'Quero ter o controle da minha operação';
 
 const EMPRESAS = [
   ['logo_grupo_tavares', 'Grupo Tavares', 'Alimentação & Restaurantes'],
