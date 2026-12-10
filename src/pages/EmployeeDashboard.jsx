@@ -8,6 +8,7 @@ import { rotulosDoDia, horaDaBatida, minutosTrabalhados, formatarMinutos } from 
 import BotaoTutorial from '../components/tutoriais/BotaoTutorial';
 import BotaoTutoriaisEmVideo from '../components/tutoriais/BotaoTutoriaisEmVideo';
 import EstoqueSimples from '../components/EstoqueSimples';
+import { FormularioDeSugestao } from '../components/SugestoesEAvaliacao';
 import { LOJAS, lojaDoAparelho } from '../lojasDoApp';
 
 // O dia operacional é o de SÃO PAULO — a MESMA régua do ChecklistExecution,
@@ -134,6 +135,7 @@ export default function EmployeeDashboard() {
   const [registroMotivo, setRegistroMotivo] = useState('');
   const [registroEnviando, setRegistroEnviando] = useState(false);
   const [registroOk, setRegistroOk] = useState(false);
+  const [sugestaoAberta, setSugestaoAberta] = useState(false);
   // Loja ligada ao FireHub: o descarte vira perda lá, e o campo do item sugere
   // os produtos e insumos cadastrados no FireHub. Sem ligação, nada muda.
   const [firehub, setFirehub] = useState(null); // { conectado, firehubLojaNome }
@@ -1467,7 +1469,21 @@ export default function EmployeeDashboard() {
         </div>
       )}
 
+      {sugestaoAberta && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 1000, padding: '12px' }} onClick={() => setSugestaoAberta(false)}>
+          <div className="card" style={{ width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', padding: '20px', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => setSugestaoAberta(false)} aria-label="Fechar" style={{ position: 'absolute', top: 14, right: 14, background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={20} /></button>
+            <FormularioDeSugestao apiUrl={API_URL} semCartao />
+          </div>
+        </div>
+      )}
+
       <footer style={{ marginTop: '48px', textAlign: 'center', padding: '24px', borderTop: '1px solid var(--border-color)', ...ord(9) }}>
+        {!isImpersonating && (
+          <button onClick={() => setSugestaoAberta(true)} className="btn btn-secondary" style={{ padding: '8px 16px', fontSize: '0.85rem', marginBottom: '12px' }}>
+            Mandar sugestão ou avaliação
+          </button>
+        )}
         <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>FireCheck v1.0 • Sistema de Auditoria em Tempo Real</p>
       </footer>
     </div>

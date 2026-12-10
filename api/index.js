@@ -9,6 +9,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { inicioDaJanela, janelaDiasValida } from './_janela-do-checklist.js';
 import { PRODUTOS, normalizarCodigo, garantirTabelasDeCodigos, gerarLote } from './_codigos-ativacao.js';
+import { garantirTabelaMultiloja, lojasDoGrupo, podeTrocar, vincular, desvincular } from './_multiloja.js';
 import { marcacaoTipo7, coletorDaBatida, digitos, apurarDia, feriadosNacionais, montarAfd, montarAej, nomeDoAfd, cpfValido, cnpjValido, dh as dhDoLeiaute, dia as diaNoFuso, prazoDoBanco } from './_ponto-legal.js';
 import { TIPOS_DE_ABONO, tipoParaNovoAbono, minutosAbonadosDoLancamento } from './ponto-abonos.js';
 
@@ -737,6 +738,35 @@ function getAiCreationLimit(plan) {
 //  - nunca baixa o teto de colaboradores nem a cota de checklists.
 const fmtDia = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const FALHAS_DE_CODIGO = 10; // códigos errados por origem em 15 minutos
+
+let multilojaPronta = false;
+async function garantirMultiloja() {
+  if (multilojaPronta) return;
+  await garantirTabelaMultiloja(pool);
+  multilojaPronta = true;
+}
+
+// Sugestões e avaliação que dono, gestor e funcionário mandam para a equipe do
+// FireCheck (Douglas, 09/12/2026). O master lê tudo no painel.
+let sugestoesProntas = false;
+async function garantirSugestoes() {
+  if (sugestoesProntas) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS sugestoes (
+      id SERIAL PRIMARY KEY,
+      store TEXT,
+      user_id INTEGER,
+      user_name TEXT,
+      user_role TEXT,
+      tipo TEXT NOT NULL CHECK (tipo IN ('sugestao', 'problema', 'elogio')),
+      nota INTEGER CHECK (nota BETWEEN 1 AND 5),
+      texto TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_sugestoes_data ON sugestoes (created_at DESC)');
+  sugestoesProntas = true;
+}
 
 let codigosProntos = false;
 async function garantirCodigos() {
@@ -4860,6 +4890,102 @@ export default async function handler(req, res) {
       }
     }
 
+
+    // ── Sugestões e avaliação ─────────────────────────────────────────────
+    // POST: quem está logado manda (a loja e o nome saem do cadastro, não do
+    // corpo). GET: o master vê todas; os outros, só as que eles mesmos mandaram.
+    if (url.includes('/api/sugestoes')) {
+      const quem = await autenticarComLojaAtual(req);
+      if (!quem) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
+      await garantirSugestoes();
+      if (method === 'POST') {
+        const tipo = String(req.body?.tipo || '');
+        const texto = String(req.body?.texto || '').trim();
+        const nota = req.body?.nota == null || req.body?.nota === '' ? null : Number(req.body.nota);
+        if (!['sugestao', 'problema', 'elogio'].includes(tipo)) return res.status(400).json({ error: 'Escolha se é sugestão, problema ou elogio.' });
+        if (texto.length < 3) return res.status(400).json({ error: 'Escreva o que você quer contar.' });
+        if (texto.length > 2000) return res.status(400).json({ error: 'O texto passou de 2.000 letras. Encurte um pouco.' });
+        if (nota !== null && !(Number.isInteger(nota) && nota >= 1 && nota <= 5)) return res.status(400).json({ error: 'A nota vai de 1 a 5.' });
+        const { rows: [recentes] } = await pool.query(
+          "SELECT COUNT(*)::int AS n FROM sugestoes WHERE user_id = $1 AND created_at > NOW() - INTERVAL '1 hour'",
+          [quem.id]
+        );
+        if (recentes.n >= 10) return res.status(429).json({ error: 'Recebemos muitas mensagens suas na última hora. Tente de novo mais tarde.' });
+        const { rows: [eu] } = await pool.query('SELECT name FROM users WHERE id = $1', [quem.id]);
+        await pool.query(
+          'INSERT INTO sugestoes (store, user_id, user_name, user_role, tipo, nota, texto) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [quem.store || null, quem.id, eu?.name || quem.email || null, quem.role, tipo, nota, texto]
+        );
+        return res.status(201).json({ ok: true });
+      }
+      if (method !== 'GET') return res.status(405).json({ error: 'Método não permitido.' });
+      if (quem.role === 'master') {
+        const { rows } = await pool.query(
+          `SELECT s.id, s.store, COALESCE(NULLIF(TRIM(d.store_name), ''), s.store) AS loja, s.user_name, s.user_role, s.tipo, s.nota, s.texto, s.created_at
+             FROM sugestoes s
+             LEFT JOIN LATERAL (SELECT store_name FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM(s.store)) AND role = 'admin' LIMIT 1) d ON TRUE
+            ORDER BY s.created_at DESC LIMIT 500`
+        );
+        return res.status(200).json(rows);
+      }
+      const { rows } = await pool.query(
+        'SELECT id, tipo, nota, texto, created_at FROM sugestoes WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20',
+        [quem.id]
+      );
+      return res.status(200).json(rows);
+    }
+
+    // ── Várias lojas do mesmo dono (api/_multiloja.js) ──────────────────
+    // GET lista as lojas do grupo de quem está logado; POST /trocar devolve o
+    // login da outra loja, pela mesma régua do login com senha (concluirLogin:
+    // loja bloqueada ou vencida não entra). Juntar e separar contas é só do
+    // master: cada loja é uma assinatura separada (Douglas, 09/12).
+    if (url.includes('/api/minhas-lojas')) {
+      const quem = await autenticarComLojaAtual(req);
+      if (!quem) return res.status(401).json({ error: 'Token inválido ou ausente. Faça login novamente.' });
+      await garantirMultiloja();
+
+      if (url.includes('/api/minhas-lojas/trocar')) {
+        if (method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
+        const alvoId = Number(req.body?.id);
+        if (quem.role !== 'admin' || !(await podeTrocar(pool, quem.id, alvoId))) {
+          console.warn(`[multiloja] troca recusada: conta ${quem.id} (${quem.role}) pediu a conta ${req.body?.id}.`);
+          return res.status(403).json({ error: 'Você não tem acesso a essa loja.' });
+        }
+        const { rows: [alvo] } = await pool.query("SELECT * FROM users WHERE id = $1 AND role = 'admin'", [alvoId]);
+        if (!alvo) return res.status(404).json({ error: 'Essa loja não existe mais.' });
+        const saida = await concluirLogin(alvo);
+        if (saida.status === 200) console.log(`[multiloja] conta ${quem.id} trocou para a loja ${alvo.store} (conta ${alvo.id}).`);
+        return res.status(saida.status).json(saida.corpo);
+      }
+
+      if (url.includes('/api/minhas-lojas/vincular') || url.includes('/api/minhas-lojas/desvincular')) {
+        if (method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' });
+        if (quem.role !== 'master') return res.status(403).json({ error: 'Só a equipe do FireCheck junta lojas.' });
+        const contaId = Number(req.body?.conta);
+        if (url.includes('/desvincular')) {
+          const r = await desvincular(pool, contaId, Number(req.body?.alvo));
+          return r.ok ? res.status(200).json({ ok: true, lojas: await lojasDoGrupo(pool, contaId) }) : res.status(400).json({ error: r.erro });
+        }
+        const email = String(req.body?.email || '').trim();
+        if (!email) return res.status(400).json({ error: 'Informe o e-mail do dono da outra loja.' });
+        const { rows: [alvo] } = await pool.query("SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND role = 'admin' LIMIT 1", [email]);
+        if (!alvo) return res.status(404).json({ error: 'Não achei conta de dono com esse e-mail.' });
+        const r = await vincular(pool, contaId, alvo.id);
+        if (!r.ok) return res.status(400).json({ error: r.erro });
+        console.log(`[multiloja] master ${quem.email} juntou as contas ${contaId} e ${alvo.id}.`);
+        return res.status(200).json({ ok: true, lojas: await lojasDoGrupo(pool, contaId) });
+      }
+
+      if (method !== 'GET') return res.status(405).json({ error: 'Método não permitido.' });
+      // O master consulta o grupo de um cliente (?conta=); o dono, o dele.
+      const conta = quem.role === 'master' && searchParams.get('conta') ? Number(searchParams.get('conta')) : quem.id;
+      const lojas = (quem.role === 'admin' || quem.role === 'master') ? await lojasDoGrupo(pool, conta) : [];
+      return res.status(200).json({
+        atual: conta,
+        lojas: lojas.map((l) => ({ id: l.id, nome: l.nome, status: l.status, ...(quem.role === 'master' ? { email: l.email } : {}) })),
+      });
+    }
 
     if (url.includes('/api/stats')) {
       const authUser = await autenticarComLojaAtual(req);

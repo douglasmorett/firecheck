@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PrimeirosPassos from '../components/PrimeirosPassos';
 import AlterarSenha from '../components/AlterarSenha';
+import { SeletorDeLojas, MinhasLojas, LojasDoClienteMaster } from '../components/LojasDoDono';
+import { FormularioDeSugestao, SugestoesDosClientes } from '../components/SugestoesEAvaliacao';
 import { BarraLuz, Velocimetro, Selo, iniciais } from '../components/painel/Painel';
 import ConversaoDoSite from '../components/painel/ConversaoDoSite';
-import { Plus, ArrowUpRight, MessageCircle, ClipboardList, ShieldAlert, Users, Activity, Trophy, TrendingUp, Clock, CheckCircle, AlertCircle, Bell, Flame, Edit2, Trash2, CalendarClock, UserPlus, Mail, Lock, LogOut, Smartphone, X, Camera, Video, Monitor, Info, Save, ArrowRight, ShieldCheck, Calendar, Target, FileDown, LifeBuoy, Menu, UserCheck, Bot, Car, ShoppingCart, Package, Mic, Send, Sparkles, Settings, Eye, ArrowDownAZ, Play, PlayCircle, Loader2, AlertTriangle } from 'lucide-react';
+import { Plus, ArrowUpRight, MessageCircle, MessageSquare, ClipboardList, ShieldAlert, Users, Activity, Trophy, TrendingUp, Clock, CheckCircle, AlertCircle, Bell, Flame, Edit2, Trash2, CalendarClock, UserPlus, Mail, Lock, LogOut, Smartphone, X, Camera, Video, Monitor, Info, Save, ArrowRight, ShieldCheck, Calendar, Target, FileDown, LifeBuoy, Menu, UserCheck, Bot, Car, ShoppingCart, Package, Mic, Send, Sparkles, Settings, Eye, ArrowDownAZ, Play, PlayCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Capacitor } from '@capacitor/core';
 import API_URL from '../api';
@@ -368,7 +370,7 @@ export default function AdminDashboard() {
     const isMaster = user && (user.role === 'master' || user.email?.toLowerCase() === 'douglas@firecheck.com' || user.email?.toLowerCase() === 'contatohakim@gmail.com');
     if (isMaster) {
       // F5 volta para a aba em que o Master estava (Site Principal e Códigos também).
-      return ['equipe', 'quiz', 'codigos'].includes(saved) ? saved : 'equipe';
+      return ['equipe', 'quiz', 'codigos', 'sugestoes'].includes(saved) ? saved : 'equipe';
     }
     const isCameraAllowed = user?.email?.toLowerCase() === 'dugaburguer@gmail.com';
     const allowedTabs = isCameraAllowed 
@@ -473,6 +475,7 @@ export default function AdminDashboard() {
   const [todayDesktop, setTodayDesktop] = useState(0);
   const [videoPlays, setVideoPlays] = useState(0);
   const [editingPlan, setEditingPlan] = useState(null);
+  const [lojasDoCliente, setLojasDoCliente] = useState(null); // master: conta cujas lojas juntar
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [quizStats, setQuizStats] = useState([]);
@@ -2685,7 +2688,7 @@ export default function AdminDashboard() {
     );
   }
 
-  const TITULO_DA_ABA = { ponto: 'Controle de Ponto', notificacoes: 'Notificações', ranking: 'Ranking da equipe', alertas: 'Alertas da IA', checklists: 'Checklists', vehicles: 'Frota e Veículos', compras: 'Compras e Estoque', bill: 'Assistente Bill', equipe: isMaster ? 'Gestão de Clientes' : 'Equipe', perfil: 'Perfil da Empresa', quiz: 'Site Principal', codigos: 'Códigos de ativação' };
+  const TITULO_DA_ABA = { ponto: 'Controle de Ponto', notificacoes: 'Notificações', ranking: 'Ranking da equipe', alertas: 'Alertas da IA', checklists: 'Checklists', vehicles: 'Frota e Veículos', compras: 'Compras e Estoque', bill: 'Assistente Bill', equipe: isMaster ? 'Gestão de Clientes' : 'Equipe', perfil: 'Perfil da Empresa', quiz: 'Site Principal', codigos: 'Códigos de ativação', sugestoes: isMaster ? 'Sugestões dos clientes' : 'Sugestões e avaliação' };
 
   // "Primeiros passos" (só o dono, até a loja terminar de configurar ou ele esconder).
   const passosDoDono = [
@@ -2761,6 +2764,7 @@ export default function AdminDashboard() {
             { key: 'equipe',      label: 'Gestão de Clientes', icon: <Users size={18}/> },
             { key: 'quiz',        label: 'Site Principal', icon: <Activity size={18}/> },
             { key: 'codigos',     label: 'Códigos de ativação', icon: <Lock size={18}/> },
+            { key: 'sugestoes',   label: 'Sugestões dos clientes', icon: <MessageSquare size={18}/> },
           ] : [
             { key: 'auditoria',   label: 'Dashboard', icon: <Activity size={18}/> },
             { key: 'ponto',       label: 'Controle de Ponto IA', icon: <UserCheck size={18}/> },
@@ -2775,6 +2779,7 @@ export default function AdminDashboard() {
             { key: 'bill',        label: 'Assistente Bill', icon: <Bot size={18}/> },
             { key: 'equipe',      label: 'Equipe', icon: <Users size={18}/> },
             { key: 'perfil',      label: 'Perfil da Empresa', icon: <Settings size={18}/> },
+            { key: 'sugestoes',   label: 'Sugestões e avaliação', icon: <MessageSquare size={18}/> },
           ].filter(Boolean)).map(t => {
             if (isFuncionario && (t.key === 'equipe' || t.key === 'checklists')) return null;
             if (isGestor && t.key === 'perfil') return null;
@@ -2979,7 +2984,7 @@ export default function AdminDashboard() {
             )}
 
             {/* Filtro de Data: só nas abas que usam o período (nas outras era ruído). */}
-            {!['notificacoes', 'equipe', 'perfil', 'bill', 'compras', 'vehicles'].includes(tab) && (
+            {!['notificacoes', 'equipe', 'perfil', 'bill', 'compras', 'vehicles', 'sugestoes'].includes(tab) && (
               <div className="fc-periodo">
                 <CalendarClock size={15} color="var(--primary)" />
                 <input type="date" value={dateFilter.start} onChange={(e) => setDateFilter({...dateFilter, start: e.target.value})} aria-label="Início do período" />
@@ -2987,6 +2992,9 @@ export default function AdminDashboard() {
                 <input type="date" value={dateFilter.end} onChange={(e) => setDateFilter({...dateFilter, end: e.target.value})} aria-label="Fim do período" />
               </div>
             )}
+
+            {/* Dono com mais de uma loja troca de loja aqui (api/_multiloja.js). */}
+            {isAdmin && <SeletorDeLojas apiUrl={API_URL} usuario={userProfile} />}
 
             {/* "Tutorial <aba>": o vídeo da aba aberta (src/tutoriais/telas.js). */}
             {!isMaster && <BotaoTutorial key={tab} tela={`admin:${tab}`} usuario={userProfile} encolhe />}
@@ -3819,6 +3827,7 @@ export default function AdminDashboard() {
 
       {/* ── Tab: Landing Page Analytics ─────────────────────────────────────── */}
       {tab === 'codigos' && isMaster && <CodigosDeAtivacao addToast={addToast} />}
+      {tab === 'sugestoes' && (isMaster ? <SugestoesDosClientes apiUrl={API_URL} /> : <FormularioDeSugestao apiUrl={API_URL} />)}
 
       {tab === 'quiz' && isMaster && <ConversaoDoSite />}
       {tab === 'quiz' && (
@@ -4603,6 +4612,11 @@ export default function AdminDashboard() {
                           Alterar plano
                         </button>
                       )}
+                      {isMaster && member.role === 'admin' && (
+                        <button className="fc-mini-btn" style={{ padding: '7px 13px' }} onClick={() => setLojasDoCliente(member)}>
+                          Lojas do dono
+                        </button>
+                      )}
                       {(isMaster || member.id !== userProfile?.id) && (
                         <button className="fc-ico" title="Editar" aria-label={`Editar ${member.name}`} onClick={() => {
                           // A coluna permissions é TEXT, então a API devolve uma string JSON.
@@ -4710,9 +4724,11 @@ export default function AdminDashboard() {
               </div>
             </div>
           </div>
+          <MinhasLojas apiUrl={API_URL} usuario={userProfile} />
           <AlterarSenha apiUrl={API_URL} />
         </div>
       )}
+      {lojasDoCliente && <LojasDoClienteMaster apiUrl={API_URL} conta={lojasDoCliente} onFechar={() => setLojasDoCliente(null)} />}
 
       {/* ── Tab: Compras e Estoque ──────────────────────────────────── */}
       {tab === 'compras' && (
