@@ -911,6 +911,32 @@ async function donoDaLoja(store) {
   return rows[0] || null;
 }
 
+// O nome que o lojista edita no Perfil mora em store_name; `store` é a chave da
+// conta e não muda quando ele renomeia. Mensagem que uma pessoa lê leva o nome,
+// nunca a chave — a Praia Burger trocou o nome e o WhatsApp seguiu dizendo
+// "Loja de Felipe Mathias" (10/12/2026). Um minuto de memória por loja.
+const memoriaDoNome = new Map();
+async function nomeDaLoja(store) {
+  if (!store) return store;
+  const chave = String(store).trim().toLowerCase();
+  const lembrado = memoriaDoNome.get(chave);
+  if (lembrado && Date.now() - lembrado.em < 60000) return lembrado.nome;
+  let nome = store;
+  try {
+    const { rows } = await pool.query(
+      `SELECT store_name FROM users
+        WHERE LOWER(TRIM(store)) = $1 AND store_name IS NOT NULL AND TRIM(store_name) <> ''
+        ORDER BY (role IN ('admin', 'master')) DESC, id ASC LIMIT 1`,
+      [chave]
+    );
+    if (rows[0]?.store_name) nome = rows[0].store_name.trim();
+  } catch (err) {
+    console.error('[nomeDaLoja]', err.message);
+  }
+  memoriaDoNome.set(chave, { nome, em: Date.now() });
+  return nome;
+}
+
 // Um minuto de memória por loja: um checklist dispara vários avisos seguidos.
 const memoriaDaInstancia = new Map();
 async function instanciaDaLoja(store) {
@@ -1023,7 +1049,7 @@ async function avisarEstoqueAbaixoDoMinimo(store, item, saldo, usuario) {
       `   • Saldo agora: *${saldo} ${unidade}*\n` +
       `   • Mínimo: *${item.min_stock} ${unidade}*\n` +
       `   • 🚨 *Faltam: ${falta} ${unidade}*\n\n` +
-      `🏪 Loja: *${store}*\n👤 Saída lançada por: *${usuario}*`;
+      `🏪 Loja: *${await nomeDaLoja(store)}*\n👤 Saída lançada por: *${usuario}*`;
     for (const d of destinos) {
       const fone = String(d.whatsapp_phone || d.phone || '').replace(/\D/g, '');
       if (!fone) continue;
@@ -2538,7 +2564,7 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
 
           const textMsg = `⏰ *FireCheck - Comprovante de Ponto*\n\n` +
             `Colaborador: *${userName}*\n` +
-            `Loja: *${store}*\n` +
+            `Loja: *${await nomeDaLoja(store)}*\n` +
             `Tipo: *${type === 'entrada' ? '📥' : '📤'} ${rotuloBatida}*\n` +
             `Data: *${dataAtual}*\n` +
             `Hora: *${horaAtual}*\n` +
@@ -2651,7 +2677,7 @@ async function registrarBatidaDePonto(res, { userId, userName, store, type, lati
                   const fullPhone = numeroWhatsapp(cleanPhone).numero || cleanPhone;
                   
                   const textMsg = `⏰ *FireCheck - Alerta de Ponto Fora do Horário*\n\n` +
-                    `O colaborador *${userName}* registrou o ponto com atraso na loja *${store}*.\n\n` +
+                    `O colaborador *${userName}* registrou o ponto com atraso na loja *${await nomeDaLoja(store)}*.\n\n` +
                     `Tipo de Registro: *${type === 'entrada' ? '📥' : '📤'} ${rotuloBatida}*\n` +
                     `Horário Registrado: *${horaAtual}*\n` +
                     `Detalhe: *${detalheMsg}* ⚠️`;
@@ -2941,7 +2967,7 @@ async function processAuditForSubmission(pool, submissionId) {
                 telefone: numeroWhatsapp(limpo).numero || limpo,
                 texto:
                   `⚠️ *FOTO REPROVADA NA CONFERÊNCIA*\n\n` +
-                  `A conferência das fotos do checklist de *${employeeName}* na *${store}* reprovou ` +
+                  `A conferência das fotos do checklist de *${employeeName}* na *${await nomeDaLoja(store)}* reprovou ` +
                   `${quantas} ${quantas === 1 ? 'foto' : 'fotos'}:\n\n${resumo}${sobra}\n\n` +
                   `Confira e dê baixa no painel: https://www.firecheckapp.com.br/admin`,
                 contexto: 'Reprovação da auditoria',
@@ -3015,7 +3041,7 @@ async function avisarEnvioConsciente(store, employeeName, itens) {
         const numero = numeroWhatsapp(limpo).numero || limpo;
         const texto =
           `🚨 *ENVIO CIENTE DA REPROVAÇÃO*\n\n` +
-          `*${employeeName}* finalizou um checklist na *${store}* depois de a conferência apontar problema em ` +
+          `*${employeeName}* finalizou um checklist na *${await nomeDaLoja(store)}* depois de a conferência apontar problema em ` +
           `${quantos} ${quantos === 1 ? 'foto' : 'fotos'}. Ele viu o motivo na tela e confirmou o envio.\n\n` +
           `${resumo}${sobra}\n` +
           (justificativas.length ? `\n_Justificativa dele:_ ${justificativas.join(' / ')}\n` : '') +
@@ -5315,7 +5341,7 @@ export default async function handler(req, res) {
               msg = `🛒 *FireCheck - Alerta de Checklist de Compras*\n\n` +
                     `📋 Checklist: *${listTitle}*\n` +
                     `👤 Colaborador: *${employeeName}*\n` +
-                    `🏪 Loja: *${store}*\n` +
+                    `🏪 Loja: *${await nomeDaLoja(store)}*\n` +
                     `📅 Data: *${dataHoje} às ${horaHoje}*\n\n` +
                     `⚠️ *ITENS QUE PRECISEM SER COMPRADOS (${belowMinimum.length}):*\n` +
                     `━━━━━━━━━━━━━━━━━━\n`;
@@ -5334,7 +5360,7 @@ export default async function handler(req, res) {
               msg = `✅ *FireCheck - Checklist de Compras OK*\n\n` +
                     `📋 Checklist: *${listTitle}*\n` +
                     `👤 Colaborador: *${employeeName}*\n` +
-                    `🏪 Loja: *${store}*\n` +
+                    `🏪 Loja: *${await nomeDaLoja(store)}*\n` +
                     `📅 Data: *${dataHoje} às ${horaHoje}*\n\n` +
                     `Status: *✅ Todos os itens estão com estoque acima do mínimo!*\n` +
                     `Nenhum item precisa ser comprado no momento. 🚀`;
@@ -6997,7 +7023,7 @@ export default async function handler(req, res) {
           if (evoUrl && evoKey) {
             const cleanPhone = finalWhatsappPhone.replace(/\D/g, '');
             const fullPhone = numeroWhatsapp(cleanPhone).numero || cleanPhone;
-            const storeName = user.store || 'sua loja';
+            const storeName = (await nomeDaLoja(user.store)) || 'sua loja';
             const confirmMsg =
               `✅ *Notificações do FireCheck salvas com sucesso!*\n\n` +
               `Olá, ${user.name?.split(' ')[0] || 'tudo bem'}! 👋\n\n` +
@@ -7618,7 +7644,7 @@ export default async function handler(req, res) {
                    const successMsg = `✅ *FireCheck - Checklist Concluído com Sucesso*\n\n` +
                      `📋 *${checklistTitle}*\n` +
                      `👤 Colaborador: *${employeeName}*\n` +
-                     `🏪 Loja: *${store}*\n` +
+                     `🏪 Loja: *${await nomeDaLoja(store)}*\n` +
                      `📅 Data: *${dataHoje}*\n` +
                      `🕐 Início: *${horaInicio}* → Fim: *${horaFim}*\n\n` +
                      `Status: *✅ Tudo em Conformidade*\n` +
@@ -7642,7 +7668,7 @@ export default async function handler(req, res) {
                    const textMsg = `⚠️ *FireCheck - Alerta de Checklist & Estoque*\n\n` +
                      `📋 *${checklistTitle}*\n` +
                      `👤 Colaborador: *${employeeName}*\n` +
-                     `🏪 Loja: *${store}*\n` +
+                     `🏪 Loja: *${await nomeDaLoja(store)}*\n` +
                      `📅 Data: *${dataHoje}*\n` +
                      `🕐 Início: *${horaInicio}* → Fim: *${horaFim}*\n\n` +
                      `Status: *⚠️ Irregularidade / Estoque Fora do Limite*` +
@@ -7675,7 +7701,7 @@ export default async function handler(req, res) {
 
                 const textMsg = `✅ *FireCheck - Checklist Enviado*\n\n` +
                   `📋 *${checklistTitle}*\n` +
-                  `Olá, *${employeeName}*! Seu checklist da loja *${store}* foi finalizado com sucesso.\n` +
+                  `Olá, *${employeeName}*! Seu checklist da loja *${await nomeDaLoja(store)}* foi finalizado com sucesso.\n` +
                   `📅 Data: *${dataHoje}*\n` +
                   `🕐 Início: *${horaInicio}* → Fim: *${horaFim}*\n\n` +
                   `Obrigado por manter nossa operação segura! 🚀`;
@@ -7819,7 +7845,7 @@ export default async function handler(req, res) {
 
           const listaAusentes = ausentes.map(a => `  • ${a.name}`).join('\n');
           const textMsg = `🚨 *FireCheck - Alerta de Ausência/Falta*\n\n` +
-            `Na loja *${storeName}*, os seguintes colaboradores *não registraram entrada* até agora (${horaAtual}):\n\n` +
+            `Na loja *${await nomeDaLoja(storeName)}*, os seguintes colaboradores *não registraram entrada* até agora (${horaAtual}):\n\n` +
             `${listaAusentes}\n\n` +
             `Horário esperado: *${horaEntrada}* (tolerância: ${tolerancia}min)\n` +
             `Verifique com a equipe! ⚠️`;
@@ -7916,7 +7942,7 @@ export default async function handler(req, res) {
           if (!destinos.length) continue;
 
           const { funcionarios } = await calcularBancoDeHoras(pool, loja.store, { inicio: ontem, fim: ontem, tz });
-          const texto = textoDoResumoDoPonto(loja.store, ontem, funcionarios);
+          const texto = textoDoResumoDoPonto(await nomeDaLoja(loja.store), ontem, funcionarios);
           if (!texto) continue;
 
           // Uma vez por loja e dia, mesmo que a Vercel chame o cron duas vezes.
@@ -8123,7 +8149,7 @@ export default async function handler(req, res) {
                   const fullPhone = numeroWhatsapp(cleanPhone).numero || cleanPhone;
 
                   const textMsg = `⏰ *FireCheck - Checklist Atrasado*\n\n` +
-                    `O checklist *"${cl.title}"* da loja *${cl.store}* ainda não foi preenchido hoje.\n\n` +
+                    `O checklist *"${cl.title}"* da loja *${await nomeDaLoja(cl.store)}* ainda não foi preenchido hoje.\n\n` +
                     `Hora limite: *${prazo.hora}*` + (prazo.tarefa ? ` (tarefa "${prazo.tarefa}")` : '') + ` ⚠️`;
 
                   // Guardar a promessa: na Vercel a instância congela quando a
@@ -11302,7 +11328,7 @@ Responda APENAS com JSON válido.`;
         texto:
           `🔥 *FireCheck — teste de notificação*\n\n` +
           `Olá, ${primeiroNome}! Se você está lendo isto, o WhatsApp da loja ` +
-          `*${eu.store || 'sua loja'}* está funcionando e os alertas vão chegar neste número.\n\n` +
+          `*${(await nomeDaLoja(eu.store)) || 'sua loja'}* está funcionando e os alertas vão chegar neste número.\n\n` +
           `_Mensagem enviada por você mesmo, pelo botão de teste no painel._`,
         contexto: 'Teste do lojista',
         loja: eu.store,
