@@ -39,7 +39,6 @@
 .lp-video { margin: 22px auto 0; border-radius: 18px; overflow: hidden; background: #000; position: relative; aspect-ratio: 9 / 16; max-height: 560px; max-width: 340px; box-shadow: 0 20px 50px rgba(0,0,0,.18); }
 .lp-video video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lp-video .lp-play { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.15); border: 0; width: 100%; }
-.lp-video .lp-play.lp-play-baixo { place-items: start center; padding-top: 12px; background: none; }
 .lp-video .lp-play span { background: #fff; color: var(--lp-tx); font-weight: 800; padding: 12px 20px; border-radius: 999px; font-size: 15px; box-shadow: 0 10px 30px rgba(0,0,0,.4); display: inline-flex; gap: 8px; align-items: center; }
 
 /* empresas */
@@ -206,3 +205,13 @@
 .lp-video-fim { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 18px 22px; display: grid; gap: 10px; background: linear-gradient(to top, rgba(0,0,0,.55), transparent); }
 .lp-video-fim .lp-cta { margin-top: 0; }
 .lp-video-rever { background: rgba(255,255,255,.92); color: var(--lp-tx); border: 0; border-radius: 999px; padding: 10px 16px; font-weight: 700; font-size: 14px; justify-self: center; }
+
+/* Vídeo rodando mudo: o vídeo inteiro liga o som, com o cartão transparente no meio (10/12/2026). */
+.lp-video .lp-som { position: absolute; inset: 0; border: 0; padding: 16px; background: rgba(12,10,9,.08); display: grid; place-items: center; cursor: pointer; font: inherit; width: 100%; }
+.lp-som-cartao { display: inline-flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px; border-radius: var(--lp-r, 4px); background: rgba(0,0,0,.45); -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); border: 1px solid rgba(255,255,255,.25); color: #fff; text-align: left; transition: transform 180ms cubic-bezier(.2,.8,.2,1); }
+.lp-som:hover .lp-som-cartao { transform: scale(1.03); }
+.lp-som-cartao b { display: block; font-size: 15px; line-height: 1.2; }
+.lp-som-cartao > span:last-child { font-size: 13px; color: rgba(255,255,255,.85); line-height: 1.35; }
+.lp-som-icone { flex: none; width: 40px; height: 40px; border-radius: 50%; background: #EA580C; color: #fff; display: grid; place-items: center; font-size: 17px; animation: lp-pulso-som 1.8s ease-in-out infinite; }
+@keyframes lp-pulso-som { 0%, 100% { box-shadow: 0 0 0 0 rgba(234,88,12,.5); } 50% { box-shadow: 0 0 0 9px rgba(234,88,12,0); } }
+@media (prefers-reduced-motion: reduce) { .lp-som-icone { animation: none; } .lp-som-cartao { transition: none; } }

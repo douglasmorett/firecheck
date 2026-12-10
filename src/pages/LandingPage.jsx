@@ -371,17 +371,28 @@ export default function LandingPage() {
           <div className="lp-video">
             <video
               ref={videoRef}
-              src="/firecheck-clipe-v3.mp4?v=47"
-              poster="/firecheck-clipe-v3-capa.jpg"
+              src="/firecheck-clipe-v3.mp4?v=anual"
+              poster="/firecheck-clipe-v3-capa.jpg?v=anual"
               playsInline
               preload="none"
               controls={videoTocando}
               onEnded={() => { setVideoTocando(false); setVideoAcabou(true); handleTrackAndNavigate('video_fim', null); }}
             />
             {!videoTocando && !videoAcabou && (
-              <button className={rodandoMudo ? 'lp-play lp-play-baixo' : 'lp-play'} onClick={tocarVideo} aria-label="Ver o vídeo com som">
-                <span>{rodandoMudo ? '▶ Ver com som · 33 s' : '▶ Veja funcionando · 33 s'}</span>
-              </button>
+              rodandoMudo ? (
+                // Igual à home do FireHub e à Precificação: o vídeo inteiro é o botão, cartão
+                // transparente no meio e o clipe rodando por trás (Douglas 10/12/2026).
+                <button className="lp-som" onClick={tocarVideo} aria-label="Ouvir o vídeo com som, do começo">
+                  <span className="lp-som-cartao">
+                    <span className="lp-som-icone"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
+                    <span><b>Seu vídeo já começou</b>Toque para ativar o som</span>
+                  </span>
+                </button>
+              ) : (
+                <button className="lp-play" onClick={tocarVideo} aria-label="Ver o vídeo">
+                  <span>▶ Veja funcionando · 33 s</span>
+                </button>
+              )
             )}
             {videoAcabou && (
               <div className="lp-video-fim">
