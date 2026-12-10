@@ -5739,9 +5739,17 @@ export default async function handler(req, res) {
             console.warn('[CAKTO WEBHOOK] Não gravei o payload em webhook_logs:', erroDoLog?.message);
           }
 
+          // Order bump do checkout (Kit Advertência, guia do imposto) é material
+          // avulso, não plano. Sem isto a compra dele gravava o plano 'pro' por
+          // cima do plano certo, e o reembolso só do material bloqueava a conta.
+          const produtoDoEvento = `${payload?.data?.product?.name || payload?.product?.name || ''} ${payload?.data?.offer?.name || payload?.offer?.name || ''}`;
+          if (/kit advert[eê]ncia|pagar menos imposto/i.test(produtoDoEvento)) {
+            return res.status(200).json({ ok: true, ignorado: 'order bump' });
+          }
+
           // A Cakto envia dados de diferentes formas dependendo do evento.
           // Tentamos capturar o email do comprador
-          const customerEmail = payload?.data?.customer?.email || payload?.customer?.email || payload?.email;
+          const customerEmail =payload?.data?.customer?.email || payload?.customer?.email || payload?.email;
           const status = payload?.data?.status || payload?.status || payload?.event;
           const subscriptionId = payload?.data?.subscription?.id || payload?.subscription?.id || payload?.data?.subscription_id || payload?.subscription_id;
 
