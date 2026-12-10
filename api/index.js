@@ -5743,7 +5743,7 @@ export default async function handler(req, res) {
           // avulso, não plano. Sem isto a compra dele gravava o plano 'pro' por
           // cima do plano certo, e o reembolso só do material bloqueava a conta.
           const produtoDoEvento = `${payload?.data?.product?.name || payload?.product?.name || ''} ${payload?.data?.offer?.name || payload?.offer?.name || ''}`;
-          if (/kit advert[eê]ncia|pagar menos imposto/i.test(produtoDoEvento)) {
+          if (/kit advert[eê]ncia|pagar menos imposto|reduzir seu imposto/i.test(produtoDoEvento)) {
             return res.status(200).json({ ok: true, ignorado: 'order bump' });
           }
 
