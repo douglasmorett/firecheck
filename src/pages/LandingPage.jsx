@@ -19,9 +19,9 @@ import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT
 
 // A dor com a conta à mostra (exemplo, não dado de cliente): cada uma passa do plano anual.
 const CONTAS = [
-  { dor: 'Quanto você perde toda vez que o funcionário deixa a geladeira aberta e ninguém te avisa?', valor: 583.70, calc: '13 kg de carne a R$ 44,90 o quilo, no lixo', cura: 'a temperatura entra no checklist de fechamento, com foto. Ninguém fez? O aviso chega no seu WhatsApp na hora.' },
-  { dor: 'Quanto você perde toda vez que a comida vai para o lixo e ninguém anota?', valor: 520.50, calc: 'R$ 17,35 por dia, durante 30 dias: só um mês', cura: 'todo descarte é registrado com foto, motivo e valor. Você vê para onde vai o dinheiro e corta na raiz.' },
-  { dor: 'Quanto você perde toda vez que dá um comando e, quando chega na loja, não foi cumprido?', valor: 942.30, calc: 'mandou fazer o pedido, ninguém fez, e o produto acabou no sábado: 27 pedidos de R$ 34,90 perdidos', cura: 'cada tarefa tem hora para ser feita, com foto. Passou da hora e ninguém fez? Você fica sabendo no WhatsApp antes de virar prejuízo.' },
+  { img: '/telas/conta-geladeira.jpg', dor: 'Quanto você perde toda vez que o funcionário deixa a geladeira aberta e ninguém te avisa?', valor: 583.70, calc: '13 kg de carne a R$ 44,90 o quilo, no lixo', cura: 'a temperatura entra no checklist de fechamento, com foto. Ninguém fez? O aviso chega no seu WhatsApp na hora.' },
+  { img: '/telas/conta-lixo.jpg', dor: 'Quanto você perde toda vez que a comida vai para o lixo e ninguém anota?', valor: 520.50, calc: 'R$ 17,35 por dia, durante 30 dias: só um mês', cura: 'todo descarte é registrado com foto, motivo e valor. Você vê para onde vai o dinheiro e corta na raiz.' },
+  { img: '/telas/conta-vazia.jpg', dor: 'Quanto você perde toda vez que dá um comando e, quando chega na loja, não foi cumprido?', valor: 942.30, calc: 'mandou fazer o pedido, ninguém fez, e o produto acabou no sábado: 27 pedidos de R$ 34,90 perdidos', cura: 'cada tarefa tem hora para ser feita, com foto. Passou da hora e ninguém fez? Você fica sabendo no WhatsApp antes de virar prejuízo.' },
 ];
 
 // O mesmo texto em todo botão que rola até o preço (só os do plano levam ao pagamento).
@@ -413,6 +413,7 @@ export default function LandingPage() {
           <div className="lp-contas">
             {CONTAS.map((c) => (
               <div className="lp-conta" key={c.dor}>
+                <img className="lp-conta-foto" src={c.img} alt="" width="720" height="540" loading="lazy" />
                 <span className="lp-conta-dor">{c.dor}</span>
                 <b className="lp-conta-valor">{reais(c.valor)}</b>
                 <small className="lp-conta-calc">{c.calc}</small>
