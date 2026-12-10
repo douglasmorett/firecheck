@@ -28,18 +28,8 @@ const CONTAS = [
 // Douglas 09/12/2026: o cliente quer a solução, não o produto ("Quero o FireCheck" saiu).
 const CTA = 'Quero ter o controle da minha operação';
 
-const EMPRESAS = [
-  ['logo_grupo_tavares', 'Grupo Tavares', 'Alimentação & Restaurantes'],
-  ['logo_fitmax_academia', 'FitMax Academia', 'Fitness & Bem-Estar'],
-  ['logo_hotel_meridian', 'Hotel Meridian', 'Hotelaria & Turismo'],
-  ['logo_logflex', 'LogFlex Transportes', 'Logística & Frota'],
-  ['logo_clinica', 'Clínica Bem Estar', 'Saúde & Clínicas'],
-  ['logo_padaria', 'Padaria São Jorge', 'Panificação & Varejo'],
-  ['logo_bella_forma', 'Bella Forma Studio', 'Beleza & Estética'],
-  ['logo_mega_super', 'Mega Supermercados', 'Varejo & Supermercados'],
-  ['logo_burger_house', 'Rede Burger House', 'Fast Food & Franquias'],
-  ['logo_autoprime', 'AutoPrime', 'Concessionárias & Auto'],
-];
+// Faixa de segmentos (10/12/2026): saíram os nomes de empresa de exemplo; a prova real entra com os depoimentos.
+const SEGMENTOS = ['Restaurantes e lanchonetes', 'Academias', 'Hotéis e pousadas', 'Transporte e frota', 'Clínicas', 'Padarias e mercados', 'Salões e estética', 'Pet shops', 'Franquias', 'Oficinas e concessionárias', 'Lojas e comércio', 'Sorveterias e cafés'];
 
 const SETORES = [
   ['/dirty-grill.png', 'Cozinha Comercial', 'Crostas de gordura carbonizada na lateral direita da chapa. Refaça a limpeza.', 'Notificar funcionário'],
@@ -270,6 +260,7 @@ export default function LandingPage() {
   const [billingCycle, setBillingCycle] = useState('anual'); // 'mensal' ou 'anual': abre no anual, como a calculadora (09/12/2026)
   const [videoTocando, setVideoTocando] = useState(false);
   const [videoAcabou, setVideoAcabou] = useState(false);
+  const [rodandoMudo, setRodandoMudo] = useState(false);
   const [barraVisivel, setBarraVisivel] = useState(false);
   const videoRef = useRef(null);
   const heroCtaRef = useRef(null);
@@ -327,10 +318,25 @@ export default function LandingPage() {
     return () => obs.disconnect();
   }, []);
 
+  // O clipe roda sozinho e sem som quando a página assenta (10/12/2026: com o botão, 1 play em 157 visitas).
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || navigator.connection?.saveData || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const t = setTimeout(() => {
+      if (!v.paused) return;
+      v.muted = true; v.loop = true;
+      v.play().then(() => setRodandoMudo(true)).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(t);
+  }, []);
+
   const tocarVideo = () => {
     const v = videoRef.current;
     if (!v) return;
+    v.loop = false;
+    v.currentTime = 0;
     v.muted = false;
+    setRodandoMudo(false);
     v.play().catch(() => {});
     setVideoTocando(true);
     handleTrackAndNavigate('video_play', null);
@@ -365,7 +371,7 @@ export default function LandingPage() {
           <div className="lp-video">
             <video
               ref={videoRef}
-              src="/firecheck-clipe-v3.mp4"
+              src="/firecheck-clipe-v3.mp4?v=47"
               poster="/firecheck-clipe-v3-capa.jpg"
               playsInline
               preload="none"
@@ -373,8 +379,8 @@ export default function LandingPage() {
               onEnded={() => { setVideoTocando(false); setVideoAcabou(true); handleTrackAndNavigate('video_fim', null); }}
             />
             {!videoTocando && !videoAcabou && (
-              <button className="lp-play" onClick={tocarVideo} aria-label="Ver o vídeo">
-                <span>▶ Veja funcionando · 33 s</span>
+              <button className={rodandoMudo ? 'lp-play lp-play-baixo' : 'lp-play'} onClick={tocarVideo} aria-label="Ver o vídeo com som">
+                <span>{rodandoMudo ? '▶ Ver com som · 33 s' : '▶ Veja funcionando · 33 s'}</span>
               </button>
             )}
             {videoAcabou && (
@@ -389,14 +395,11 @@ export default function LandingPage() {
 
       {/* Empresas */}
       <div className="lp-logos">
-        <h5>Empresas que já automatizaram com o FireCheck</h5>
+        <h5>Para qualquer empresa com equipe e rotina</h5>
         <div className="lp-faixa">
           <div className="lp-trilho">
-            {[...EMPRESAS, ...EMPRESAS].map(([logo, nome, setor], i) => (
-              <div className="lp-lg" key={i} aria-hidden={i >= EMPRESAS.length}>
-                <img src={`/logos/${logo}.png`} alt="" loading="lazy" />
-                <div><b>{nome}</b><small>{setor}</small></div>
-              </div>
+            {[...SEGMENTOS, ...SEGMENTOS].map((nome, i) => (
+              <div className="lp-lg" key={i} aria-hidden={i >= SEGMENTOS.length}><div><b>{nome}</b></div></div>
             ))}
           </div>
         </div>
