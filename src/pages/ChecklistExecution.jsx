@@ -888,7 +888,10 @@ export default function ChecklistExecution() {
         alert('Nenhuma tarefa deste checklist está atribuída a você. Peça ao gestor para revisar o checklist antes de finalizar.');
         return;
       }
-      const semFoto = tasks.filter(t => t.requirePhoto && !t.photo && (!t.photos || t.photos.length === 0));
+      // Contagem com resposta 0 não tem o que fotografar (Pizzaria 17, 09/12/2026):
+      // "0 caixas de tomate" travava o envio pedindo a foto de nada.
+      const contagemZerada = (t) => (t.type === 'stock' || t.type === 'numeric') && t.done !== '' && t.done !== null && t.done !== undefined && Number(t.done) === 0;
+      const semFoto = tasks.filter(t => t.requirePhoto && !contagemZerada(t) && !t.photo && (!t.photos || t.photos.length === 0));
       if (semFoto.length > 0) {
         alert('É obrigatório enviar a foto das tarefas exigidas antes de finalizar.');
         return;
@@ -1640,7 +1643,9 @@ export default function ChecklistExecution() {
                 <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--border-color)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--primary)', fontSize: '0.9rem', fontWeight: 'bold' }}>
-                      <AlertTriangle size={16} /> Obrigatório: Foto ao vivo ({Array.isArray(task.photos) ? task.photos.length : (task.photo ? 1 : 0)}/{task.maxPhotos || 1})
+                      <AlertTriangle size={16} /> {(task.type === 'stock' || task.type === 'numeric') && task.done !== '' && task.done !== null && task.done !== undefined && Number(task.done) === 0
+                        ? 'Contagem 0: a foto não é obrigatória'
+                        : `Obrigatório: Foto ao vivo (${Array.isArray(task.photos) ? task.photos.length : (task.photo ? 1 : 0)}/${task.maxPhotos || 1})`}
                     </div>
                   </div>
 
