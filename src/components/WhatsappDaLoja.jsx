@@ -123,6 +123,16 @@ export default function WhatsappDaLoja() {
     }
   };
 
+  const mudarLembreteDoChecklist = async (ligado) => {
+    setAviso(null);
+    setEstado((e) => ({ ...e, lembreteDoChecklist: ligado }));
+    const r = await fetch(`${API_URL}/api/whatsapp-loja/lembrete-de-checklist`, { method: 'PUT', headers: cabecalhos(), body: JSON.stringify({ ligado }) }).catch(() => null);
+    if (!r?.ok) {
+      setEstado((e) => ({ ...e, lembreteDoChecklist: !ligado }));
+      setAviso({ ok: false, texto: 'Não deu para salvar. Tente de novo.' });
+    }
+  };
+
   const salvarDestinos = async () => {
     setSalvando(true);
     setAviso(null);
@@ -239,6 +249,16 @@ export default function WhatsappDaLoja() {
             <strong style={{ display: 'block', fontSize: '0.98rem' }}>Avisar o colaborador quando receber uma tarefa</strong>
             <span style={{ color: 'var(--text-muted)', fontSize: '0.86rem', lineHeight: 1.5 }}>
               Ao direcionar um checklist ou uma lista para alguém, a pessoa recebe na hora, no WhatsApp do cadastro dela, enviado pelo WhatsApp da loja.
+            </span>
+          </span>
+        </label>
+        <label style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', marginBottom: '18px', cursor: podeMexer ? 'pointer' : 'default' }}>
+          <input type="checkbox" checked={estado.lembreteDoChecklist !== false} disabled={!podeMexer} onChange={(e) => mudarLembreteDoChecklist(e.target.checked)} style={{ width: '18px', height: '18px', marginTop: '2px', flexShrink: 0 }} />
+          <span>
+            <strong style={{ display: 'block', fontSize: '0.98rem' }}>Lembrar o colaborador do checklist com hora limite</strong>
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.86rem', lineHeight: 1.5 }}>
+              Quem tem o checklist recebe 30 minutos antes da hora limite e de novo se ela passar sem o envio, no WhatsApp do cadastro dele e no aplicativo.
+              Vale para checklists direcionados a alguém; o telefone do colaborador fica no cadastro da equipe.
             </span>
           </span>
         </label>

@@ -1,5 +1,6 @@
 import pkg from 'pg';
 import { lerAtribuidos, novosAtribuidos, textoDaAtribuicao } from './_aviso-atribuicao.js';
+import { momentoDoLembrete, colaboradoresDoChecklist, textoDoLembrete, pushDoLembrete } from './_lembrete-do-checklist.js';
 const { Pool } = pkg;
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import admin, { uploadImage } from './firebase-admin.js';
@@ -1065,12 +1066,18 @@ let colunaDoAvisoPronta = false;
 async function garantirColunaDoAvisoDeTarefa() {
   if (colunaDoAvisoPronta) return;
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_aviso_atribuicao BOOLEAN DEFAULT TRUE');
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wa_lembrete_checklist BOOLEAN DEFAULT TRUE');
   colunaDoAvisoPronta = true;
 }
 async function avisoDeTarefaLigado(donoId) {
   await garantirColunaDoAvisoDeTarefa();
   const { rows } = await pool.query('SELECT wa_aviso_atribuicao FROM users WHERE id = $1', [donoId]);
   return rows[0]?.wa_aviso_atribuicao !== false;
+}
+async function lembreteDoChecklistLigado(donoId) {
+  await garantirColunaDoAvisoDeTarefa();
+  const { rows } = await pool.query('SELECT wa_lembrete_checklist FROM users WHERE id = $1', [donoId]);
+  return rows[0]?.wa_lembrete_checklist !== false;
 }
 
 /**
@@ -1095,6 +1102,49 @@ async function avisarNovosAtribuidos({ store, antes, depois, titulo, tipo }) {
   } catch (e) {
     console.error('[Tarefa atribuída] não consegui avisar:', e.message);
   }
+}
+
+/**
+ * Lembra os colaboradores a quem o checklist foi direcionado (ver
+ * _lembrete-do-checklist.js): push no app e WhatsApp pelo WhatsApp da loja.
+ * Uma vez por checklist, dia e momento ('antes' / 'atraso'). Só grava o envio
+ * quando alguém tem por onde receber: se a loja reconectar o WhatsApp ou
+ * cadastrar o telefone dentro da janela, o lembrete ainda sai. Devolve quantos
+ * foram avisados.
+ */
+async function lembrarColaboradoresDoChecklist(cl, prazo, momento, dia) {
+  const dono = await donoDaLoja(cl.store);
+  if (!dono || !(await lembreteDoChecklistLigado(dono.id))) return 0;
+  const { rows: equipe } = await pool.query(
+    `SELECT id, name, email, role, status, created_at, expiration_date, trial_ends_at, phone, whatsapp_phone, whatsapp_active, fcm_token
+       FROM users WHERE LOWER(TRIM(store)) = LOWER(TRIM($1))`,
+    [cl.store]
+  );
+  const contaDaLoja = equipe.find(p => p.role === 'admin' || p.role === 'master');
+  if (!contaEmDia(contaDaLoja)) return 0;
+  const whatsDaLoja = !!(await instanciaDaLoja(cl.store));
+  const alvos = colaboradoresDoChecklist(equipe, cl.assigned_to)
+    .map(p => ({ ...p, numero: whatsDaLoja && p.whatsapp_active !== false ? numeroWhatsapp(p.whatsapp_phone || p.phone).numero : null }))
+    .filter(p => p.numero || p.fcm_token)
+    .slice(0, 15);
+  if (!alvos.length) return 0;
+  if (!(await reservarAviso(cl.store, dia, `lembrete_${momento}:${cl.id}`))) return 0;
+
+  const loja = await nomeDaLoja(cl.store);
+  const push = pushDoLembrete({ titulo: cl.title, hora: prazo.hora, momento });
+  // Em paralelo e com await: numa serverless o que fica pendente morre.
+  await Promise.allSettled(alvos.flatMap(p => [
+    p.fcm_token && (async () => admin.messaging().send({
+      token: p.fcm_token, notification: push, data: { url: '/funcionario' },
+      apns: { payload: { aps: { sound: 'default', badge: 1 } } },
+    }))().catch(e => console.error('[Lembrete do checklist] push:', e.message)),
+    p.numero && enviarWhatsapp({
+      telefone: p.numero,
+      texto: textoDoLembrete({ nome: p.name, titulo: cl.title, hora: prazo.hora, tarefa: prazo.tarefa, loja, momento }),
+      contexto: 'Lembrete do checklist', loja: cl.store,
+    }),
+  ].filter(Boolean)));
+  return alvos.length;
 }
 
 /** A coluna permissions é TEXT e já foi gravada com JSON dentro de JSON. */
@@ -1347,6 +1397,44 @@ async function estadoWhatsappComCache() {
   const valor = await estadoWhatsapp();
   cacheEstadoWa = { quando: agora, valor };
   return valor;
+}
+
+// ── WhatsApp da loja marcado "desconectado": confere de verdade ──────────────
+//
+// Um envio que falha com "closed"/"not connected" marca a loja como
+// desconectada, e daí em diante nenhum aviso tenta sair — até o dono abrir a aba
+// Notificações. Quase sempre era socket perdido no servidor (a sessão segue
+// válida): a Pizzaria 17 ficou de 07/12 a 10/12/2026 sem nenhum alerta. A cada
+// rodada do cron, pergunta o estado: aberta → volta a "conectado"; fechada →
+// um restart por dia (sem QR Code), e a rodada seguinte confere.
+async function conferirWhatsappDasLojas(dia) {
+  const { evoUrl, evoKey } = gatewayDasLojas();
+  if (!evoUrl || !evoKey) return;
+  const { rows } = await pool.query(
+    `SELECT store, whatsapp_loja FROM users
+      WHERE role IN ('admin', 'master') AND whatsapp_loja IS NOT NULL
+        AND whatsapp_loja->>'instancia' IS NOT NULL AND whatsapp_loja->>'conectado' = 'false'
+        AND COALESCE(whatsapp_loja->>'desconectadoEm', '') > $1`,
+    [new Date(Date.now() - 30 * 86400000).toISOString()]
+  );
+  await Promise.all(rows.map(async ({ store, whatsapp_loja }) => {
+    const { instancia } = lerJson(whatsapp_loja, {}) || {};
+    try {
+      const r = await fetch(`${evoUrl}/instance/connectionState/${instancia}`, { headers: { apikey: evoKey }, signal: AbortSignal.timeout(10000) });
+      if (r.status === 404) return; // apagada no servidor: só um QR novo resolve
+      const c = await r.json().catch(() => null);
+      const estado = c?.instance?.state || c?.state || '';
+      if (estado === 'open') {
+        await marcarConexaoDaLoja(store, { conectado: true, desconectadoEm: null });
+        console.log(`[WhatsApp da loja] ${store}: a instância ${instancia} estava aberta; volta a enviar.`);
+      } else if (await reservarAviso(store, dia, 'religar_whatsapp_loja')) {
+        await fetch(`${evoUrl}/instance/restart/${instancia}`, { method: 'POST', headers: { apikey: evoKey }, signal: AbortSignal.timeout(10000) }).catch(() => null);
+        console.warn(`[WhatsApp da loja] ${store}: instância ${instancia} em "${estado || '?'}"; restart pedido.`);
+      }
+    } catch (e) {
+      console.error(`[WhatsApp da loja] ${store}: não consegui conferir a conexão:`, e.message);
+    }
+  }));
 }
 
 // ── O sistema avisa quando o próprio WhatsApp cai ─────────────────────
@@ -8040,6 +8128,12 @@ export default async function handler(req, res) {
           40000,
           'Vigia da conexao',
         );
+        await comTeto(
+          conferirWhatsappDasLojas(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }))
+            .catch(e => console.error('[WhatsApp da loja] conferência:', e.message)),
+          15000,
+          'WhatsApp das lojas',
+        );
 
         // ── Devolver à fila o que a queda da IA carimbou ─────────────────
         //
@@ -8089,11 +8183,12 @@ export default async function handler(req, res) {
         // criado pela tela jamais avisou atraso. O "HH:MM" antigo em
         // scheduled_date continua valendo, se algum checklist tiver.
         const { rows: checklists } = await pool.query(
-          `SELECT id, title, store, recurrence, scheduled_date, weekdays, tasks FROM checklists
+          `SELECT id, title, store, recurrence, scheduled_date, weekdays, tasks, assigned_to FROM checklists
             WHERE tasks ~ '"timeLimit": ?"[0-9]' OR scheduled_date ~ '^[0-9]{1,2}:[0-9]{2}'`
         );
 
         let alertasEnviados = 0;
+        let lembretesAoColaborador = 0;
         const enviosPendentes = [];
 
         for (const cl of checklists) {
@@ -8113,7 +8208,10 @@ export default async function handler(req, res) {
           // o aviso de cada checklist sai UMA vez por dia (reservarAviso abaixo),
           // então a janela ganhou folga de duas horas: um minuto de atraso na
           // execução não perde mais o aviso para sempre.
-          if (minutosAtual > minutosProg && minutosAtual - minutosProg <= JANELA_DO_ATRASO_DO_CHECKLIST_MIN) {
+          // O colaborador recebe também 30 minutos ANTES ('antes'); o dono e os
+          // gestores, só no atraso ('atraso', a mesma janela de sempre).
+          const momento = momentoDoLembrete(minutosAtual, minutosProg, JANELA_DO_ATRASO_DO_CHECKLIST_MIN);
+          if (momento) {
             // Já houve submissão HOJE? "Hoje" no dia de SÃO PAULO expresso no
             // relógio UTC do banco — com created_at::date (UTC), o checklist
             // preenchido depois das 21h contava como amanhã: o cron cobrava
@@ -8124,6 +8222,13 @@ export default async function handler(req, res) {
             );
 
             if (submissoes.length === 0) {
+              lembretesAoColaborador += await lembrarColaboradoresDoChecklist(cl, prazo, momento, dataHoje).catch((e) => {
+                console.error(`[Lembrete do checklist] falha no checklist ${cl.id}:`, e.message);
+                return 0;
+              });
+            }
+
+            if (submissoes.length === 0 && momento === 'atraso') {
               // Checklist atrasado! Buscar dados dos Donos e Gestores
               const { rows: adminRows } = await pool.query(
                 "SELECT role, status, created_at, expiration_date, trial_ends_at, phone, whatsapp_active, whatsapp_phone, wa_checklist_atrasado FROM users WHERE store = $1 AND (role = 'admin' OR role = 'master' OR role = 'gestor')",
@@ -8134,6 +8239,15 @@ export default async function handler(req, res) {
               // vencido ou plano expirado: ninguém da loja recebe. Ver contaEmDia.
               const contaDaLoja = adminRows.find(r => r.role === 'admin' || r.role === 'master') || adminRows[0];
               if (!contaEmDia(contaDaLoja)) continue;
+
+              // WhatsApp da loja fora do ar: não gasta o aviso do dia. Antes o
+              // aviso era marcado como enviado e o envio falhava calado (Pizzaria
+              // 17, 07–10/12/2026: alerta "registrado" todo dia, nada chegava).
+              // Assim, se a loja reconectar dentro da janela, o aviso ainda sai.
+              if (!centralCobreLojas() && !(await instanciaDaLoja(cl.store))) {
+                console.warn(`[Checklist atrasado] ${cl.store}: WhatsApp da loja desconectado; aviso do checklist ${cl.id} fica para a próxima rodada.`);
+                continue;
+              }
 
               // Já avisei hoje sobre este checklist? Chamada repetida do cron
               // (ou a rodada seguinte, agora que a janela é maior) não reenvia.
@@ -8178,7 +8292,7 @@ export default async function handler(req, res) {
           await comTeto(Promise.allSettled(enviosPendentes), 25000, 'Cron WhatsApp Atraso');
         }
 
-        return res.status(200).json({ success: true, alerts_sent: alertasEnviados });
+        return res.status(200).json({ success: true, alerts_sent: alertasEnviados, reminders_sent: lembretesAoColaborador });
       } catch (err) {
         console.error('Erro na rota de Cron de checklists:', err);
         return res.status(500).json({ error: err.message });
@@ -11062,6 +11176,7 @@ Responda APENAS com JSON válido.`;
           ...(estado.conectado && conexao.ultimaFalhaEm ? { ultimaFalhaEm: conexao.ultimaFalhaEm, ultimaFalha: conexao.ultimaFalha || null, ultimaFalhaPara: conexao.ultimaFalhaPara || null } : {}),
           destinos: lerDestinos(dono.wa_destinos),
           avisoDeTarefa: await avisoDeTarefaLigado(dono.id),
+          lembreteDoChecklist: await lembreteDoChecklistLigado(dono.id),
           centralCobre: centralCobreLojas(),
           podeMexer,
         });
@@ -11073,6 +11188,13 @@ Responda APENAS com JSON válido.`;
         const ligado = req.body?.ligado !== false;
         await garantirColunaDoAvisoDeTarefa();
         await pool.query('UPDATE users SET wa_aviso_atribuicao = $1 WHERE id = $2', [ligado, dono.id]);
+        return res.status(200).json({ ok: true, ligado });
+      }
+
+      if (url.includes('/api/whatsapp-loja/lembrete-de-checklist') && method === 'PUT') {
+        const ligado = req.body?.ligado !== false;
+        await garantirColunaDoAvisoDeTarefa();
+        await pool.query('UPDATE users SET wa_lembrete_checklist = $1 WHERE id = $2', [ligado, dono.id]);
         return res.status(200).json({ ok: true, ligado });
       }
 

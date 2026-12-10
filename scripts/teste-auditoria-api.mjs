@@ -95,7 +95,7 @@ const col = async (sql, p) => (await q(sql, p)).rows[0];
 // ── Canais falsos: WhatsApp (Evolution) e e-mail (Resend) de mentira ────────────
 // O app de verdade sobe numa segunda porta apontando para este servidorzinho, que
 // só anota o que lhe mandaram. Nada sai da máquina.
-const caixa = { whatsapp: [], emails: [], whatsappLento: false, whatsappFalha: false };
+const caixa = { whatsapp: [], emails: [], whatsappLento: false, whatsappFalha: false, estados: {}, restarts: [] };
 const instancias = {}; // nome → { base, parar }
 const pararTudo = () => Object.values(instancias).forEach((i) => i.parar());
 process.on('exit', pararTudo);
@@ -123,6 +123,17 @@ async function subirCanais(nome, { sistemaEnvia = false, porta, extras = {}, des
         if (caixa.whatsappFalha) { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end('{"message":"falha de mentira"}'); }
         res.writeHead(201, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ key: { id: `fake-${caixa.whatsapp.length}` } }));
+      }
+      // Estado das instâncias das lojas: só as que o teste declarou em caixa.estados.
+      const inst = decodeURIComponent(req.url.split('/').pop().split('?')[0]);
+      if (/\/instance\/connectionState\//.test(req.url) && caixa.estados[inst]) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ instance: { instanceName: inst, state: caixa.estados[inst] } }));
+      }
+      if (/\/instance\/restart\//.test(req.url)) {
+        caixa.restarts.push(inst);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end('{}');
       }
       if (/\/emails/.test(req.url)) {
         caixa.emails.push({ para: j.to, assunto: j.subject, html: j.html });
@@ -832,6 +843,74 @@ if (rodar(25)) {
   confere('assignedTo com a lista de e-mails continua valendo (200) e fica gravado', r.status === 200 && String(r.dados?.assigned_to || '').includes(A.func.email), `HTTP ${r.status}`);
   r = await ck(null);
   confere('sem assignedTo (toda a equipe de propósito): 200', r.status === 200, `HTTP ${r.status}`);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+if (rodar(26)) {
+  secao('26. Lembrete ao colaborador do checklist (30 min antes e no atraso) e WhatsApp da loja "desconectado"');
+  // Mesmo relógio da seção 8: 14:00 de São Paulo no servidor.
+  const agoraSP = (() => { const [h, m] = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Sao_Paulo' }).split(':').map(Number); return h * 60 + m; })();
+  const DESLOC = 14 * 60 - agoraSP;
+  const A = await subirCanais('relogio-14h', { sistemaEnvia: false, porta: 3195, deslocMin: DESLOC });
+  limparCaixa();
+  const cron = () => api('/api/cron/checklists-delayed', { base: A.base });
+  const novo = async (L, titulo, deslocMin, atribuidos) => {
+    const tarefas = [{ id: 1, text: 'Abrir o caixa', type: 'boolean', timeLimit: hhmmSP(deslocMin, DESLOC), notifyDelay: true }];
+    const { rows: [c] } = await q("INSERT INTO checklists (store, title, tasks, recurrence, category, assigned_to) VALUES ($1, $2, $3, 'daily', 'geral', $4) RETURNING id",
+      [L.nome, titulo, JSON.stringify(tarefas), atribuidos ? JSON.stringify(atribuidos) : null]);
+    return c.id;
+  };
+  const conta = (L, quem, titulo) => paraEle(L, quem, (m) => m.texto.includes(titulo)).length;
+
+  const L = await lojaComWhatsapp('Lembrete');
+  await novo(L, 'CL antes', 20, [L.func.email]);
+  await novo(L, 'CL atraso', -20, [L.func.email.toUpperCase()]);
+  await novo(L, 'CL toda equipe', -20, null);
+  const feito = await novo(L, 'CL feito', -20, [L.func.email]);
+  await q("INSERT INTO checklist_submissions (checklist_id, employee_name, store, tasks, resolved, created_at) VALUES ($1, 'Func', $2, '[]', FALSE, NOW() AT TIME ZONE 'UTC')", [feito, L.nome]);
+  await novo(L, 'CL futuro', 60, [L.func.email]);
+  let r = await cron();
+  const doFunc = (t) => conta(L, 'func', t);
+  const lembreteAntes = paraEle(L, 'func', (m) => m.texto.includes('CL antes'))[0]?.texto || '';
+  const lembreteAtraso = paraEle(L, 'func', (m) => m.texto.includes('CL atraso'))[0]?.texto || '';
+  confere('30 min antes: o colaborador recebe o lembrete "vence às"', r.status === 200 && doFunc('CL antes') === 1 && /Lembrete de checklist/.test(lembreteAntes) && lembreteAntes.includes(`vence às *${hhmmSP(20, DESLOC)}*`), lembreteAntes.replace(/\n/g, ' | '));
+  confere('antes da hora o dono NÃO recebe nada', conta(L, 'dono', 'CL antes') === 0);
+  confere('atrasado: o colaborador recebe "Checklist atrasado" (e-mail gravado em maiúsculas também vale)', doFunc('CL atraso') === 1 && /Checklist atrasado/.test(lembreteAtraso) && /Olá, Func!/.test(lembreteAtraso), lembreteAtraso.replace(/\n/g, ' | '));
+  confere('atrasado: o dono segue recebendo o aviso de atraso', conta(L, 'dono', 'CL atraso') === 1);
+  confere('"toda a equipe": colaborador não recebe; dono recebe o atraso', doFunc('CL toda equipe') === 0 && conta(L, 'dono', 'CL toda equipe') === 1);
+  confere('já enviado hoje e o que vence daqui a 1 h: ninguém recebe', doFunc('CL feito') === 0 && doFunc('CL futuro') === 0 && conta(L, 'dono', 'CL feito') === 0);
+  confere('gestor (direcionado ou não) não recebe o lembrete de colaborador', paraEle(L, 'gestor', (m) => /Lembrete de checklist/.test(m.texto)).length === 0);
+  await cron();
+  await cron();
+  confere('cron de novo: nada se repete', doFunc('CL antes') === 1 && doFunc('CL atraso') === 1 && conta(L, 'dono', 'CL atraso') === 1, `antes ${doFunc('CL antes')}, atraso ${doFunc('CL atraso')}`);
+
+  // Liga/desliga na aba Notificações (só o dono).
+  r = await api('/api/whatsapp-loja/lembrete-de-checklist', { token: L.gestor.token, metodo: 'PUT', corpo: { ligado: false } });
+  confere('gestor não desliga o lembrete (403)', r.status === 403, `HTTP ${r.status}`);
+  r = await api('/api/whatsapp-loja/lembrete-de-checklist', { token: L.dono.token, metodo: 'PUT', corpo: { ligado: false } });
+  const estado = await api('/api/whatsapp-loja', { token: L.dono.token });
+  confere('dono desliga (200) e a tela lê desligado', r.status === 200 && estado.dados?.lembreteDoChecklist === false, `HTTP ${r.status}, lembreteDoChecklist=${estado.dados?.lembreteDoChecklist}`);
+  await novo(L, 'CL desligado', -20, [L.func.email]);
+  await cron();
+  confere('desligado: colaborador não recebe; dono continua com o atraso', doFunc('CL desligado') === 0 && conta(L, 'dono', 'CL desligado') === 1);
+
+  // Loja marcada "desconectada" por um envio que falhou, mas a sessão está de pé.
+  const D = await lojaComWhatsapp('Caida');
+  const inst = `loja-caida-${RODADA}`;
+  await q('UPDATE users SET whatsapp_loja = $2::jsonb WHERE id = $1', [D.dono.id, JSON.stringify({ instancia: inst, conectado: false, desconectadoEm: new Date().toISOString() })]);
+  await novo(D, 'CL da caida', -20, [D.func.email]);
+  caixa.estados[inst] = 'close';
+  await cron();
+  const reservado = await col("SELECT COUNT(*)::int n FROM avisos_enviados WHERE store_chave = LOWER(TRIM($1)) AND tipo LIKE '%checklist%'", [D.nome]);
+  confere('desconectada (close): nada sai e o aviso do dia NÃO é gasto', conta(D, 'dono', 'CL da caida') === 0 && conta(D, 'func', 'CL da caida') === 0 && reservado.n === 0, `registros: ${reservado.n}`);
+  confere('desconectada (close): pede UM restart da instância', caixa.restarts.filter((i) => i === inst).length === 1);
+  await cron();
+  confere('o restart não se repete no mesmo dia', caixa.restarts.filter((i) => i === inst).length === 1);
+  caixa.estados[inst] = 'open';
+  await cron();
+  const depois = await col('SELECT whatsapp_loja FROM users WHERE id = $1', [D.dono.id]);
+  confere('sessão aberta: a loja volta a "conectado" sozinha', depois.whatsapp_loja?.conectado === true, JSON.stringify(depois.whatsapp_loja));
+  confere('e na mesma rodada o dono e o colaborador recebem o que estava preso', conta(D, 'dono', 'CL da caida') === 1 && conta(D, 'func', 'CL da caida') === 1);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
