@@ -418,10 +418,16 @@ export default function LandingPage() {
           <h2>Na prática, <em>é assim.</em></h2>
           <VideoMudo src="/firecheck-como-funciona.mp4" poster="/firecheck-como-funciona-capa.jpg" onPlay={() => handleTrackAndNavigate('video_como_funciona', null)} />
           <div className="lp-depo-txt">
+            {/* Douglas 11/12: "tem que enfatizar" o aviso no WhatsApp e que o dono escolhe os avisos
+                (aba Notificações: reprovado, passou da hora limite, ocorrência, descarte, ponto). */}
+            <div className="lp-aviso-zap">
+              <strong>Passou do horário ou fez diferente do pedido? Você fica sabendo no seu WhatsApp, na hora.</strong>
+              <span>E você escolhe quais avisos quer receber: tarefa atrasada, tarefa reprovada pela IA, ocorrência, descarte, ponto.</span>
+            </div>
             <ul className="lp-checks">
               <li>Você fala a rotina e a IA monta o checklist</li>
               <li>A equipe faz pelo celular, com foto</li>
-              <li>A IA reprova o que não foi feito e você recebe no WhatsApp</li>
+              <li>A IA confere cada foto e reprova o que não foi feito</li>
             </ul>
             <div className="lp-teste-chamada">
               <button className="lp-cta lp-cta-sec" onClick={abrirTeste}>Teste agora você mesmo</button>

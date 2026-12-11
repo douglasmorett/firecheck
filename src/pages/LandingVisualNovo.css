@@ -279,3 +279,8 @@
 .lp-teste-chamada { margin-top: 22px; text-align: center; }
 .lp-teste-chamada .lp-cta { max-width: 360px; margin: 0 auto; }
 .lp .lp-cta.lp-cta-sec { background: var(--lp-ink); box-shadow: none; }
+
+/* Aviso no WhatsApp em destaque no "como funciona" (Douglas 11/12). */
+.lp-aviso-zap { border-left: 4px solid var(--lp-p); background: #fff; border-radius: 10px; padding: 16px 18px; margin: 0 0 18px; text-align: left; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+.lp-aviso-zap strong { display: block; font-size: 18px; line-height: 1.3; color: #1a1a1a; }
+.lp-aviso-zap span { display: block; margin-top: 6px; font-size: 15px; line-height: 1.45; color: #555; }
