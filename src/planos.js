@@ -6,7 +6,9 @@
 // reconhece o plano (api/index.js, detectedPlan = checklists10_*).
 // Enquanto um link estiver vazio, aquele ciclo do plano não aparece para compra.
 export const CAKTO_DEZ = {
-  mensal: 'https://pay.cakto.com.br/vpvqqaa', // FireCheck Até 10 pessoas - Mensal
+  // Checkout próprio do mensal (banner "um erro pego já paga o mês", R$ 47), 11/12/2026:
+  // o banner do Checkout Principal falava do anual a R$ 24,75 e a cobrança era R$ 47.
+  mensal: 'https://pay.cakto.com.br/vpvqqaa_1449474', // FireCheck Até 10 pessoas - Mensal
   // Checkout próprio do anual (banner "um erro pego já paga o anual", sem cronômetro), 09/12/2026.
   // Mesma oferta da Cakto; o 3aj7nh6 sem o _1437517 abre o Checkout Principal.
   anual: 'https://pay.cakto.com.br/3aj7nh6_1437517', // FireCheck Até 10 pessoas - Anual
