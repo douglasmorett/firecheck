@@ -4,7 +4,7 @@ import API_URL from '../api';
 import { anuncioDaOrigem } from '../afiliado';
 import './LandingPage.css';
 import './LandingVisualNovo.css';
-import { DemoModulo, IlustraPasso } from './DemoModulos';
+import { DemoModulo } from './DemoModulos';
 import { ClipboardCheck, Users, MessageCircle, Truck, FileText, Headset } from 'lucide-react';
 import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, PARCELA_ANUAL_12X, reais } from '../planos';
 
@@ -27,16 +27,6 @@ const CONTAS = [
 // O mesmo texto em todo botão que rola até o preço (só os do plano levam ao pagamento).
 // Douglas 09/12/2026: o cliente quer a solução, não o produto ("Quero o FireCheck" saiu).
 const CTA = 'Quero ter o controle da minha operação';
-
-// Faixa de segmentos (10/12/2026): saíram os nomes de empresa de exemplo; a prova real entra com os depoimentos.
-const SEGMENTOS = ['Restaurantes e lanchonetes', 'Academias', 'Hotéis e pousadas', 'Transporte e frota', 'Clínicas', 'Padarias e mercados', 'Salões e estética', 'Pet shops', 'Franquias', 'Oficinas e concessionárias', 'Lojas e comércio', 'Sorveterias e cafés'];
-
-const SETORES = [
-  ['/dirty-grill.png', 'Cozinha Comercial', 'Crostas de gordura carbonizada na lateral direita da chapa. Refaça a limpeza.', 'Notificar funcionário'],
-  ['/gym-treadmill.webp', 'Academia Fitness', 'Suor não higienizado no painel da esteira 3. Limpeza incompleta.', 'Notificar recepcionista'],
-  ['/fleet-tire.webp', 'Logística e Frota', 'Desgaste excessivo detectado no pneu traseiro direito. Abaixo do indicador TWI.', 'Bloquear veículo'],
-  ['/hotel-bed.webp', 'Hotelaria', 'Lençol amassado e travesseiros fora de esquadro. Arrumação fora do padrão da rede.', 'Notificar camareira'],
-];
 
 // Cada módulo, com o que ele faz hoje (conferido nas telas gravadas dos tutoriais do app).
 const DETALHES = [
@@ -242,17 +232,42 @@ function EscolhaDoPlano({ ciclo, setCiclo, onAssinar }) {
 const ZAP = 'https://wa.me/5522981118514?text=Olá,%20estou%20no%20site%20do%20FireCheck%20e%20gostaria%20de%20tirar%20uma%20dúvida.';
 const ZAP_MAIS_DE_10 = 'https://wa.me/5522981118514?text=Olá,%20tenho%20mais%20de%2010%20funcionários%20e%20gostaria%20de%20um%20plano%20personalizado%20do%20FireCheck.';
 
-// QR ilustrativo (desenho fixo, não é um código de verdade).
-function QrIlustrativo() {
-  const n = 21, quadros = [];
-  const canto = (x, y) => (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    let on;
-    if (canto(x, y)) { const cx = x < 7 ? x : x - (n - 7), cy = y < 7 ? y : y - (n - 7); on = cx === 0 || cx === 6 || cy === 0 || cy === 6 || (cx >= 2 && cx <= 4 && cy >= 2 && cy <= 4); }
-    else on = ((x * 7 + y * 13 + x * y) % 5) < 2;
-    if (on) quadros.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
-  }
-  return <svg viewBox={`-1 -1 ${n + 2} ${n + 2}`} aria-hidden="true"><rect x="-1" y="-1" width={n + 2} height={n + 2} fill="#fff" /><g fill="#111">{quadros}</g></svg>;
+// Telas do "Veja por dentro" (loja de exemplo Sabor da Praça, ambiente de gravação, 11/12/2026).
+const TELAS_DENTRO = [
+  ['/dentro/tela-1.jpg', 'Painel do dono'],
+  ['/dentro/tela-7.jpg', 'A IA reprovou a foto'],
+  ['/dentro/tela-2.jpg', 'Alertas da IA'],
+  ['/dentro/tela-3.jpg', 'Ranking da equipe'],
+  ['/dentro/tela-4.jpg', 'Checklists'],
+  ['/dentro/tela-5.jpg', 'Compras e estoque'],
+  ['/dentro/tela-6.jpg', 'Frota e veículos'],
+];
+
+// Vídeo em pé que toca mudo quando aparece na tela; o toque recomeça com som.
+function VideoMudo({ src, poster, onPlay }) {
+  const ref = useRef(null);
+  const [comSom, setComSom] = useState(false);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v || !('IntersectionObserver' in window) || navigator.connection?.saveData) return;
+    const obs = new IntersectionObserver(([e]) => {
+      if (comSom) return;
+      if (e.isIntersecting) { v.muted = true; v.loop = true; v.play().catch(() => {}); } else v.pause();
+    }, { threshold: 0.4 });
+    obs.observe(v);
+    return () => obs.disconnect();
+  }, [comSom]);
+  const ouvir = () => { const v = ref.current; if (!v) return; v.loop = false; v.currentTime = 0; v.muted = false; v.play().catch(() => {}); setComSom(true); onPlay?.(); };
+  return (
+    <div className="lp-video lp-video-pe">
+      <video ref={ref} src={src} poster={poster} playsInline muted preload="none" controls={comSom} />
+      {!comSom && (
+        <button className="lp-som" onClick={ouvir} aria-label="Ver com som, do começo">
+          <span className="lp-som-cartao"><span className="lp-som-icone"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span><span><b>Veja na prática</b>Toque para ouvir</span></span>
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function LandingPage() {
@@ -356,23 +371,17 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Promessa + vídeo */}
-      <section className="lp-sec lp-hero">
-        <div className="lp-in lp-hero-grid">
-          <div>
-            <span className="lp-kicker">Checklist com IA para equipe de loja</span>
-            <h1>Sua equipe faz. <em>A IA confere.</em> Você recebe no WhatsApp.</h1>
-            <p className="lp-sub">Checklist, vistoria de frota, compras, estoque e perdas num app só. Foto pela câmera, inteligência artificial conferindo e o aviso no WhatsApp da sua empresa.</p>
-            <div ref={heroCtaRef}>
-              <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>{CTA}</button>
-              <p className="lp-fine">7 dias de garantia · sem fidelidade · Pix ou cartão · Android, iPhone e computador</p>
-            </div>
-          </div>
-          <div className="lp-video">
+      {/* Topo no molde da Mordomize (Douglas 11/12/2026): problema e solução numa frase, uma linha, o vídeo no centro e o botão. */}
+      <section className="lp-sec lp-hero lp-hero-centro">
+        <div className="lp-in">
+          <span className="lp-olho">Checklist auditado por IA</span>
+          <h1>Seu funcionário marca "feito". <em>A IA confere se fez mesmo.</em></h1>
+          <p className="lp-sub">Checklist no celular da equipe, foto em cada tarefa e aviso no seu WhatsApp quando algo não foi feito.</p>
+          <div className="lp-video lp-video-topo">
             <video
               ref={videoRef}
-              src="/firecheck-clipe-v3.mp4?v=anual"
-              poster="/firecheck-clipe-v3-capa.jpg?v=anual"
+              src="/firecheck-video-topo.mp4"
+              poster="/firecheck-video-topo-capa.jpg"
               playsInline
               preload="none"
               controls={videoTocando}
@@ -380,8 +389,6 @@ export default function LandingPage() {
             />
             {!videoTocando && !videoAcabou && (
               rodandoMudo ? (
-                // Igual à home do FireHub e à Precificação: o vídeo inteiro é o botão, cartão
-                // transparente no meio e o clipe rodando por trás (Douglas 10/12/2026).
                 <button className="lp-som" onClick={tocarVideo} aria-label="Ouvir o vídeo com som, do começo">
                   <span className="lp-som-cartao">
                     <span className="lp-som-icone"><svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor" /></svg></span>
@@ -390,7 +397,7 @@ export default function LandingPage() {
                 </button>
               ) : (
                 <button className="lp-play" onClick={tocarVideo} aria-label="Ver o vídeo">
-                  <span>▶ Veja funcionando · 33 s</span>
+                  <span>▶ Veja como funciona · 40 s</span>
                 </button>
               )
             )}
@@ -401,20 +408,74 @@ export default function LandingPage() {
               </div>
             )}
           </div>
+          <div ref={heroCtaRef}>
+            <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>{CTA}</button>
+            <p className="lp-fine">7 dias de garantia · sem fidelidade · Pix ou cartão · Android, iPhone e computador</p>
+          </div>
         </div>
       </section>
 
-      {/* Empresas */}
-      <div className="lp-logos">
-        <h5>Para qualquer empresa com equipe e rotina</h5>
-        <div className="lp-faixa">
-          <div className="lp-trilho">
-            {[...SEGMENTOS, ...SEGMENTOS].map((nome, i) => (
-              <div className="lp-lg" key={i} aria-hidden={i >= SEGMENTOS.length}><div><b>{nome}</b></div></div>
-            ))}
+      {/* Solução: o que muda para o dono, com os avisos de verdade do WhatsApp ao lado. */}
+      <section className="lp-sec">
+        <div className="lp-in lp-duas">
+          <div>
+            <span className="lp-olho">Menos cobrança, mais controle</span>
+            <h2>Pare de cobrar a equipe toda hora. <em>A IA confere por você.</em></h2>
+            <p className="lp-lead">O problema não é a equipe não saber o que fazer. É você não conseguir conferir tudo. O FireCheck confere cada tarefa pela foto e te avisa só do que deu errado.</p>
+            <div className="lp-chips"><span>A IA confere a foto</span><span>Aviso no WhatsApp</span><span>Checklist por áudio</span><span>Ranking da equipe</span><span>Android, iPhone e computador</span></div>
+            <BotaoDaSecao onde="Solução: ver planos" />
+          </div>
+          <div>
+            <div className="lp-zap-fone" aria-label="Exemplo de avisos do FireCheck no WhatsApp">
+              <div className="lp-zap-topo"><i>F</i><span><b>FireCheck · Sabor da Praça</b>avisos da sua loja</span></div>
+              <div className="lp-zap-conversa">
+                <div className="lp-zap-msg"><b>⚠️ FOTO REPROVADA NA CONFERÊNCIA</b>A conferência das fotos do checklist de <b>Ana Souza</b> na <b>Sabor da Praça</b> reprovou 1 foto:<br /><br />• Bancada de inox limpa e seca: a bancada está com restos de comida e com uma faca em cima.<small>23:12 ✓✓</small></div>
+                <div className="lp-zap-msg"><b>⏰ FireCheck - Checklist Atrasado</b>O checklist <b>"Abertura da cozinha"</b> da loja <b>Sabor da Praça</b> ainda não foi preenchido hoje.<small>08:16 ✓✓</small></div>
+                <div className="lp-zap-msg"><b>🛒 FireCheck - Estoque abaixo do mínimo</b>🔴 <b>Molho de tomate</b><br />• Saldo agora: <b>4 L</b> · Mínimo: <b>10 L</b><br />• 🚨 <b>Faltam: 6.0 L</b><small>14:40 ✓✓</small></div>
+              </div>
+            </div>
+            <p className="lp-nota lp-centro-txt">Os avisos saem do WhatsApp da sua empresa. Conecta em 1 minuto.</p>
           </div>
         </div>
-      </div>
+      </section>
+
+      {/* Como funciona: a gravação do app de verdade, em pé (Douglas 11/12/2026). */}
+      <section className="lp-sec lp-cinza" id="como-funciona">
+        <div className="lp-in lp-duas lp-duas-inv">
+          <VideoMudo src="/firecheck-como-funciona.mp4" poster="/firecheck-como-funciona-capa.jpg" onPlay={() => handleTrackAndNavigate('video_como_funciona', null)} />
+          <div>
+            <span className="lp-olho">Como funciona</span>
+            <h2>Na prática, <em>é assim.</em></h2>
+            <p className="lp-lead">Você monta uma vez. Depois a equipe faz, a IA confere e você só olha o que deu errado.</p>
+            <ul className="lp-checks">
+              <li>Você conta a rotina por áudio ou texto e a IA monta o checklist</li>
+              <li>A tarefa aparece no celular de quem tem que fazer, na hora certa</li>
+              <li>Cada tarefa com foto tirada na hora, pela câmera do app</li>
+              <li>A IA reprova o que não foi feito e pede para refazer</li>
+              <li>Você recebe o aviso no WhatsApp e vê tudo no painel</li>
+            </ul>
+            <BotaoDaSecao onde="Como funciona: ver planos" />
+          </div>
+        </div>
+      </section>
+
+      {/* Módulos, um por um */}
+      <Modulos onTestar={testar} />
+
+      {/* Veja por dentro: telas de verdade da loja de exemplo (Douglas 11/12/2026). */}
+      <section className="lp-sec">
+        <div className="lp-in">
+          <span className="lp-olho lp-centro-txt">Veja por dentro</span>
+          <h2 className="lp-centro-txt">Um app feito para <em>usar todo dia.</em></h2>
+          <p className="lp-sub-centro">Painel, alertas da IA, ranking, checklists, estoque e frota. Tudo no celular ou no computador.</p>
+          <div className="lp-dentro">
+            {TELAS_DENTRO.map(([img, nome]) => (
+              <figure key={img}><img src={img} alt={nome} loading="lazy" width="600" height="1299" /><figcaption>{nome}</figcaption></figure>
+            ))}
+          </div>
+          <p className="lp-nota lp-arraste lp-centro-txt">← arraste para ver as telas</p>
+        </div>
+      </section>
 
       {/* Dor → cura → conta (Douglas 09/12/2026: "uma coisa que você achar de erro já equivale
           a um ano do nosso plano, e sobra; bater na dor, na solução, na cura, em todas as páginas").
@@ -441,69 +502,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* A solução logo depois da dor (Douglas 09/12/2026: "diz que o FireCheck veio para resolver esse
-          problema e explica como funciona de forma prática e fácil"). */}
-      <section className="lp-sec lp-cinza" id="como-funciona">
-        <div className="lp-in">
-          <span className="lp-olho">Como funciona</span>
-          <h2>O FireCheck veio para <em>resolver esse problema.</em></h2>
-          <p className="lp-lead">Você não precisa estar na loja para saber se foi feito. Funciona assim, na prática:</p>
-          <div className="lp-passos">
-            <div className="lp-passo"><IlustraPasso n={1} /><i>1</i><div><b>Você fala o que tem que ser feito</b><small>Grave um áudio: "abertura às 8h: luzes, ar e bancada limpa com foto". A IA monta o checklist com horário. Prefere ajuda? A gente monta com você pelo WhatsApp.</small></div></div>
-            <div className="lp-passo"><IlustraPasso n={2} /><i>2</i><div><b>A equipe faz pelo celular, com foto</b><small>Na hora certa, a tarefa aparece no celular de quem tem que fazer. A foto sai na hora, pela câmera do app. Saiu do padrão? A IA reprova e pede para refazer.</small></div></div>
-            <div className="lp-passo"><IlustraPasso n={3} /><i>3</i><div><b>Você fica sabendo na hora, no WhatsApp</b><small>Passou da hora e ninguém fez? Reprovou? Faltou estoque? O aviso chega no seu WhatsApp e você resolve antes de virar prejuízo, não no dia seguinte.</small></div></div>
-          </div>
-          <div className="lp-sem"><span>Sem planilha</span><span>Sem ligar para a loja</span><span>Sem conferir foto por foto</span><span>No celular que a equipe já tem</span></div>
-          <BotaoDaSecao onde="Como funciona: ver planos" />
-        </div>
-      </section>
-
-      {/* A IA audita */}
-      <section className="lp-sec">
-        <div className="lp-in">
-          <h2>A IA audita <em>qualquer padrão.</em></h2>
-          <p className="lp-lead">Foto tirada na hora, pela câmera do app. A IA compara com o que a tarefa pede e escreve o motivo quando reprova.</p>
-          <div className="lp-carro">
-            {SETORES.map(([img, titulo, analise, botao]) => (
-              <div className="lp-setor" key={titulo}>
-                <div className="hd">← {titulo}</div>
-                <div className="img"><img src={img} alt={titulo} loading="lazy" /><span>Reprovado</span></div>
-                <div className="ia"><b>⚠️ Análise da IA</b>{analise}</div>
-                <div className="bt">{botao}</div>
-              </div>
-            ))}
-          </div>
-          <p className="lp-nota lp-arraste">← arraste para ver os 4 setores</p>
-          <div className="lp-selos"><span>📷 Foto pela câmera</span><span>🕚 Hora e quem fez</span><span>🤖 Motivo escrito pela IA</span><span>🔁 Refazer na hora</span></div>
-          <BotaoDaSecao onde="IA audita: ver planos" />
-        </div>
-      </section>
-
-      {/* WhatsApp da empresa */}
-      <section className="lp-sec lp-escuro">
-        <div className="lp-in lp-zap-grid">
-          <div>
-            <h2>Conecte o WhatsApp <em>da sua empresa.</em></h2>
-            <p className="lp-lead">Os avisos saem do número da sua empresa para você, seu gerente e quem mais você cadastrar. Conecta em 1 minuto, lendo um QR Code.</p>
-            <div className="lp-qr">
-              <QrIlustrativo />
-              <p><b>Abra o WhatsApp da empresa</b>Aparelhos conectados → Conectar um aparelho → aponte para o QR. Pronto: aparece "Conectado".</p>
-            </div>
-          </div>
-          <div>
-            <div className="lp-avisos">
-                            <div><b>❌ Reprovado pela IA</b><br />Chapa: "crosta de gordura na lateral direita"</div>
-              <div className="al"><b>📦 Estoque abaixo do mínimo</b><br />Molho de tomate: 4 L (mínimo 10)</div>
-              <div className="ok"><b>✅ Checklist Concluído</b><br />Abertura da loja · Ana · 12/12 itens · fotos aprovadas</div>
-            </div>
-            <p className="lp-nota">Até 10 números extras, como sócio ou gerente. Você escolhe quais avisos cada um recebe.</p>
-          </div>
-        </div>
-        <div className="lp-in"><BotaoDaSecao onde="WhatsApp: ver planos" /></div>
-      </section>
-
-      {/* Módulos, um por um */}
-      <Modulos onTestar={testar} />
 
       {/* Preço: um plano só (09/12/2026) */}
       <section className="lp-sec" id="pricing">

@@ -288,27 +288,3 @@ export function DemoModulo({ id }) {
   );
 }
 
-// Ilustrações do "Como funciona": uma cena parada por passo, com o mesmo visual do app.
-export function IlustraPasso({ n }) {
-  if (n === 1) return (
-    <div className="dm-il dm-il1" aria-hidden="true">
-      <div className="dm-bal eu"><span className="dm-audio"><i /><i /><i /><i /><i /><i /><i /><i /> 0:14</span>Abertura às 8h: luzes, ar e bancada limpa com foto.</div>
-      <div className="dm-il-seta">↓ a IA monta</div>
-      <div className="dm-il-tarefas"><span>💡 Acender as luzes</span><span>❄️ Ligar o ar</span><span>📷 Bancada limpa <em>foto</em></span><span>⏱ até 08:30</span></div>
-    </div>
-  );
-  if (n === 2) return (
-    <div className="dm-il dm-il2" aria-hidden="true">
-      <div className="dm-il-foto"><img src="/telas/demo-bancada-suja.jpg" alt="" loading="lazy" /><span className="ruim">✕ Reprovada</span></div>
-      <div className="dm-il-foto"><img src="/telas/demo-bancada.jpg" alt="" loading="lazy" /><span className="bom">✓ Aprovada</span></div>
-      <p>“A bancada ainda tem restos de comida.”</p>
-    </div>
-  );
-  return (
-    <div className="dm-il dm-il3" aria-hidden="true">
-      {[['⚠️', 'Foto reprovada', 'Bancada de inox · Lucas'], ['⏰', 'Checklist atrasado', 'Limpeza do banheiro'], ['🛒', 'Estoque abaixo do mínimo', 'Queijo muçarela: faltam 6 kg']].map(([ic, t, s]) => (
-        <div key={t} className="dm-il-notif"><i><IconeZap /></i><div><b>{ic} {t}</b><small>{s}</small></div></div>
-      ))}
-    </div>
-  );
-}
