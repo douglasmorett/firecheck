@@ -5,7 +5,7 @@ import { anuncioDaOrigem } from '../afiliado';
 import './LandingPage.css';
 import './LandingVisualNovo.css';
 import { ClipboardCheck, Users, MessageCircle, Truck, FileText, Headset } from 'lucide-react';
-import { CAKTO_DEZ, PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, PARCELA_ANUAL_12X, reais } from '../planos';
+import { PRECO_DEZ, ANUAL_POR_MES, ECONOMIA_ANUAL, DESCONTO_ANUAL_PCT, PARCELA_ANUAL_12X, reais } from '../planos';
 
 // Página inicial do site (firecheckapp.com.br), feita para o celular primeiro:
 // quem chega pelo anúncio vê a promessa, o vídeo e o botão sem rolar, e a barra
@@ -60,47 +60,37 @@ function SeloDeGarantia({ tamanho = 150 }) {
   );
 }
 
-// O plano único numa chave Mensal / Anual, um cartão por vez, como na página da calculadora.
-// Abre no ANUAL (onde o Kevones faz a maior parte das vendas do produto de R$ 47/R$ 297)
-// e mostra o valor de verdade: o total do ano, quanto dá por mês e a economia.
-function EscolhaDoPlano({ ciclo, setCiclo, onAssinar }) {
-  const anual = ciclo === 'anual';
+// Os dois planos lado a lado (Douglas 11/12/2026: "para o cliente ver os dois"; antes era
+// uma chave Mensal / Anual com um cartão por vez, aberta no anual). No celular, um embaixo do outro.
+function EscolhaDoPlano({ onAssinar }) {
   return (
-    <div className="lp-escolha">
-      <div className="lp-troca" role="tablist" aria-label="Plano">
-        <button role="tab" aria-selected={!anual} className={!anual ? 'on' : ''} onClick={() => setCiclo('mensal')}>Mensal</button>
-        <button role="tab" aria-selected={anual} className={anual ? 'on' : ''} onClick={() => setCiclo('anual')}>Anual · {DESCONTO_ANUAL_PCT}% off</button>
+    <div className="lp-escolha lp-planos-lado">
+      <div className="lp-plano lp-plano-unico">
+        <span className="tag">{DESCONTO_ANUAL_PCT}% DE DESCONTO</span>
+        {/* Douglas 09/12/2026: em destaque o valor por mês e a economia; o valor cheio, pequeno. */}
+        <h3>Plano anual</h3>
+        <p className="lp-plano-apenas">por apenas</p>
+        {/* Os R$ 24,75 são no Pix (R$ 297 de uma vez): no cartão a Cakto põe juros e a parcela vai a R$ 30,58. */}
+        <div className="pr"><b>{reais(ANUAL_POR_MES)}</b><span>/mês no Pix</span></div>
+        <p className="lp-plano-eco">Você economiza <b>{reais(ECONOMIA_ANUAL)}</b> no ano</p>
+        <p className="lp-plano-cheio">No Pix, pago uma única vez: {reais(PRECO_DEZ.anual)}. No cartão: 12x de {reais(PARCELA_ANUAL_12X)}.</p>
+        <ul>
+          <li>Até 10 pessoas na equipe</li>
+          <li>Preço travado por 12 meses</li>
+          <li>7 dias de garantia</li>
+        </ul>
+        <button className="lp-cta" onClick={() => onAssinar('Plano anual: assinar', 'anual')}>Quero o plano anual</button>
       </div>
-      {anual ? (
-        <div className="lp-plano lp-plano-unico">
-          <span className="tag">{DESCONTO_ANUAL_PCT}% DE DESCONTO</span>
-          {/* Douglas 09/12/2026: em destaque o valor por mês e a economia; o valor cheio, pequeno. */}
-          <h3>Plano anual</h3>
-          <p className="lp-plano-apenas">por apenas</p>
-          {/* Os R$ 24,75 são no Pix (R$ 297 de uma vez): no cartão a Cakto põe juros e a parcela vai a R$ 30,58. */}
-          <div className="pr"><b>{reais(ANUAL_POR_MES)}</b><span>/mês no Pix</span></div>
-          <p className="lp-plano-eco">Você economiza <b>{reais(ECONOMIA_ANUAL)}</b> no ano</p>
-          <p className="lp-plano-cheio">No Pix, pago uma única vez: {reais(PRECO_DEZ.anual)}. No cartão: 12x de {reais(PARCELA_ANUAL_12X)}.</p>
-          <ul>
-            <li>Até 10 pessoas na equipe</li>
-            <li>Preço travado por 12 meses</li>
-            <li>7 dias de garantia</li>
-          </ul>
-          <button className="lp-cta" onClick={() => onAssinar('Plano anual: assinar')}>Quero o plano anual</button>
-        </div>
-      ) : (
-        <div className="lp-plano lp-plano-unico sec">
-          <h3>Plano mensal</h3>
-          <div className="pr"><b>{reais(PRECO_DEZ.mensal)}</b><span>/mês</span></div>
-          <p className="lp-plano-mes">Sem fidelidade. Cancele quando quiser.</p>
-          <ul>
-            <li>Até 10 pessoas na equipe</li>
-            <li>7 dias de garantia</li>
-          </ul>
-          <button className="lp-cta" onClick={() => onAssinar('Plano mensal: assinar')}>Quero o plano mensal</button>
-          <button className="lp-plano-troca" onClick={() => setCiclo('anual')}>No anual você economiza <b>{reais(ECONOMIA_ANUAL)}</b>. Ver o anual</button>
-        </div>
-      )}
+      <div className="lp-plano lp-plano-unico sec">
+        <h3>Plano mensal</h3>
+        <div className="pr"><b>{reais(PRECO_DEZ.mensal)}</b><span>/mês</span></div>
+        <p className="lp-plano-mes">Sem fidelidade. Cancele quando quiser.</p>
+        <ul>
+          <li>Até 10 pessoas na equipe</li>
+          <li>7 dias de garantia</li>
+        </ul>
+        <button className="lp-cta" onClick={() => onAssinar('Plano mensal: assinar', 'mensal')}>Quero o plano mensal</button>
+      </div>
     </div>
   );
 }
@@ -246,7 +236,6 @@ function VideoMudo({ src, poster, onPlay, rotulo = 'Veja na prática', proporcao
 
 export default function LandingPage() {
   const navigate = useNavigate();
-  const [billingCycle, setBillingCycle] = useState('anual'); // 'mensal' ou 'anual': abre no anual, como a calculadora (09/12/2026)
   const [videoTocando, setVideoTocando] = useState(false);
   const [videoAcabou, setVideoAcabou] = useState(false);
   const [rodandoMudo, setRodandoMudo] = useState(false);
@@ -274,9 +263,9 @@ export default function LandingPage() {
   // O plano_ciclo vai junto para o painel de conversão (Master › Site Principal), e o pixel
   // recebe o InitiateCheckout com o valor do plano (antes o caminho direto para a Cakto não
   // avisava a Meta de checkout nenhum, só a compra).
-  const assinar = (onde) => {
-    const plano = `checklists10_${billingCycle}`;
-    try { window.fbq?.('track', 'InitiateCheckout', { content_name: plano, currency: 'BRL', value: PRECO_DEZ[billingCycle] }); } catch { /* sem pixel: segue */ }
+  const assinar = (onde, ciclo = 'anual') => {
+    const plano = `checklists10_${ciclo}`;
+    try { window.fbq?.('track', 'InitiateCheckout', { content_name: plano, currency: 'BRL', value: PRECO_DEZ[ciclo] }); } catch { /* sem pixel: segue */ }
     handleTrackAndNavigate(onde, `/checkout?plan=${plano}`, plano);
   };
   // Botão no fim de cada seção (como na calculadora): rola até o preço.
@@ -513,7 +502,8 @@ export default function LandingPage() {
         <div className="lp-in lp-precos">
           <h2>Um plano. <em>Tudo incluso.</em></h2>
           <p className="lp-sub-centro">Equipe de até 10 pessoas, tudo incluso.</p>
-          <div className="lp-oferta">
+          <EscolhaDoPlano onAssinar={assinar} />
+          <div className="lp-oferta lp-oferta-baixo">
             <div className="lp-inclui">
               <h3>Tudo o que vem no plano</h3>
               <ul>
@@ -525,7 +515,6 @@ export default function LandingPage() {
                 <li><i><Headset size={22} /></i><span><b>A gente monta com você</b>Seus checklists, pelo WhatsApp</span></li>
               </ul>
             </div>
-            {CAKTO_DEZ[billingCycle] && <EscolhaDoPlano ciclo={billingCycle} setCiclo={setBillingCycle} onAssinar={assinar} />}
           </div>
           <p className="lp-mais">Mais de 10 pessoas ou várias lojas? <a href={ZAP_MAIS_DE_10} target="_blank" rel="noopener noreferrer" onClick={() => handleTrackAndNavigate('Falar com consultor (mais de 10)', null)}>Fale com a gente no WhatsApp</a></p>
         </div>
