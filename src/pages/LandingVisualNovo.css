@@ -242,3 +242,40 @@
 .lp-zap-msg { align-self: flex-start; max-width: 92%; background: #fff; color: #111B21; border-radius: 0 10px 10px 10px; padding: 8px 10px 6px; font-size: 13px; line-height: 1.4; box-shadow: 0 1px 1px rgb(0 0 0 / .12); }
 .lp-zap-msg > b:first-child { display: block; margin-bottom: 4px; }
 .lp-zap-msg small { display: block; text-align: right; font-size: 11px; color: #667781; margin-top: 4px; }
+
+/* Página no molde Mordomize (11/12/2026): chips do depoimento, 4 passos e o teste da IA com foto. */
+.lp-chips { list-style: none; padding: 0; }
+.lp-chips li { font-size: 13px; font-weight: 600; background: #fff; border: 1px solid #E5E7EB; border-radius: 999px; padding: 7px 12px; }
+.lp-passos4 { list-style: none; counter-reset: passo; padding: 0; margin: 18px 0 0; display: grid; gap: 14px; }
+.lp-passos4 li { counter-increment: passo; display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; font-size: 15px; color: var(--lp-mu); line-height: 1.4; }
+.lp-passos4 li::before { content: counter(passo); grid-row: span 2; width: 34px; height: 34px; border-radius: 50%; background: var(--lp-p); color: #fff; font-weight: 900; display: grid; place-items: center; }
+.lp-passos4 li b { color: var(--lp-tx); font-size: 16px; }
+.lp-cta.lp-cta-sec { background: var(--lp-ink); box-shadow: none; }
+.lp-cta.lp-cta-sec:hover { background: #1F2937; }
+.lp-cta:disabled { opacity: .5; cursor: default; transform: none; }
+.lp-teste-fundo { position: fixed; inset: 0; z-index: 1000; background: rgba(11,15,25,.72); display: grid; place-items: center; padding: 16px; }
+.lp-teste { position: relative; width: min(440px, 100%); max-height: 92vh; overflow-y: auto; background: #fff; color: var(--lp-tx); border-radius: 18px; padding: 22px 20px 20px; }
+.lp-teste h3 { font-size: 18px; margin: 14px 0 2px; }
+.lp-teste .lp-nota { margin: 0 0 8px; }
+.lp-teste-x { position: absolute; top: 8px; right: 10px; border: 0; background: none; font-size: 28px; line-height: 1; color: var(--lp-mu); padding: 4px 8px; }
+.lp-teste-campo { width: 100%; box-sizing: border-box; font-size: 16px; padding: 12px 14px; border: 1.5px solid #D1D5DB; border-radius: 12px; }
+.lp-teste-campo:focus { outline: none; border-color: var(--lp-p); }
+.lp-teste-exemplos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.lp-teste-exemplos button { border: 1px solid #E5E7EB; background: var(--lp-bg); color: var(--lp-tx); border-radius: 999px; padding: 6px 10px; font-size: 13px; font-weight: 600; }
+.lp-teste-conferindo, .lp-teste-resultado { display: grid; gap: 10px; margin-top: 10px; text-align: center; }
+.lp-teste-conferindo img, .lp-teste-resultado img { width: 100%; max-height: 300px; object-fit: cover; border-radius: 12px; }
+.lp-teste-conferindo p b { display: block; font-size: 17px; }
+.lp-teste-selo { justify-self: center; font-weight: 800; font-size: 15px; padding: 6px 14px; border-radius: 999px; }
+.lp-teste-selo.ok { background: #DCFCE7; color: #166534; }
+.lp-teste-selo.nao { background: #FEE2E2; color: #991B1B; }
+.lp-teste-selo.duvida { background: #FEF3C7; color: #92400E; }
+.lp-teste-msg { font-size: 16px; font-weight: 600; margin: 0; }
+.lp-teste .lp-video-rever { background: none; color: var(--lp-mu); text-decoration: underline; }
+.lp-depo { text-align: center; max-width: 640px; }
+.lp-depo .lp-lead { margin-left: auto; margin-right: auto; }
+.lp-depo .lp-video-pe { width: min(300px, 100%); margin-top: 18px; }
+.lp-depo .lp-chips { justify-content: center; }
+.lp-depo-txt { text-align: left; max-width: 420px; margin: 0 auto; }
+.lp-teste-chamada { margin-top: 22px; text-align: center; }
+.lp-teste-chamada .lp-cta { max-width: 360px; margin: 0 auto; }
+.lp .lp-cta.lp-cta-sec { background: var(--lp-ink); box-shadow: none; }

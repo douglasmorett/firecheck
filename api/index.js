@@ -9624,6 +9624,42 @@ Responda APENAS com JSON válido.`;
       return res.status(405).json({ error: 'Método não permitido.' });
     }
 
+    // ── Teste da IA na página de vendas (Douglas 11/12/2026) ─────────────────
+    // O visitante escreve a tarefa, tira uma foto e vê a mesma conferência que a
+    // equipe dele vai ter (conferirFotosComIa). Rota aberta, então: 5 testes por IP
+    // por hora e 300 por dia no total, para não virar moedor da chave do Gemini. A foto
+    // não é guardada; a linha em testes_da_ia é o que o painel conta por dia.
+    if (url.includes('/api/teste-da-ia') && method === 'POST') {
+      const tarefa = String(req.body?.tarefa || '').replace(/\p{Cc}/gu, ' ').trim().slice(0, 200);
+      const foto = String(req.body?.foto || '');
+      const sessionId = String(req.body?.sessionId || '').slice(0, 64) || null;
+      if (tarefa.length < 4) return res.status(400).json({ error: 'Escreva a tarefa antes da foto.' });
+      if (!/^data:image\/(jpeg|png|webp);base64,/.test(foto) || foto.length > 4_000_000) return res.status(400).json({ error: 'Foto inválida. Tire outra.' });
+      const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+      if (!apiKey) return res.status(503).json({ error: 'O teste está fora do ar agora. Tente em alguns minutos.' });
+      const ip = origemDaRequisicao(req).slice(0, 64);
+      await pool.query(`CREATE TABLE IF NOT EXISTS testes_da_ia (
+        id SERIAL PRIMARY KEY, session_id VARCHAR(64), ip VARCHAR(64), tarefa VARCHAR(200),
+        resultado VARCHAR(20), mensagem TEXT,
+        created_at TIMESTAMP DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo'))`);
+      const { rows: [uso] } = await pool.query(`
+        SELECT COUNT(*) FILTER (WHERE ip = $1 AND created_at > (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo') - INTERVAL '1 hour')::int AS do_ip,
+               COUNT(*) FILTER (WHERE created_at::date = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date)::int AS do_dia
+          FROM testes_da_ia`, [ip]);
+      if (uso.do_ip >= 5 || uso.do_dia >= 300) return res.status(429).json({ error: 'Você já testou bastante por agora. Tente de novo daqui a pouco.' });
+      try {
+        const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({ model: 'gemini-2.5-flash' });
+        const { resultado, mensagem } = await conferirFotosComIa(model, tarefa, '', { resposta: 'marcou como FEITA', nFotos: 1 },
+          [{ inlineData: { data: foto.split(',')[1], mimeType: foto.slice(5, foto.indexOf(';')) } }]);
+        await pool.query('INSERT INTO testes_da_ia (session_id, ip, tarefa, resultado, mensagem) VALUES ($1, $2, $3, $4, $5)',
+          [sessionId, ip, tarefa, resultado, String(mensagem || '').slice(0, 500)]);
+        return res.status(200).json({ resultado, mensagem });
+      } catch (e) {
+        console.error('[teste-da-ia]', e.message);
+        return res.status(502).json({ error: 'A IA não respondeu agora. Tente de novo.' });
+      }
+    }
+
     if (url.includes('/api/audit')) {
       if (method === 'POST') {
         // ── Conferência de UMA foto, na hora ────────────────────────────────
@@ -9963,7 +9999,17 @@ Responda APENAS com JSON válido.`;
         console.warn('[CONVERSAO] webhook_logs indisponível:', erro?.message);
       }
 
+      // Quem testou a IA com uma foto na página (POST /api/teste-da-ia), pessoas e testes.
+      let testaramComFoto = 0, testesComFoto = 0;
+      try {
+        const { rows: [t] } = await pool.query(`
+          SELECT COUNT(DISTINCT COALESCE(session_id, ip))::int AS pessoas, COUNT(*)::int AS testes
+            FROM testes_da_ia WHERE created_at::date BETWEEN $1::date AND $2::date`, [de, ate]);
+        testaramComFoto = t.pessoas; testesComFoto = t.testes;
+      } catch { /* tabela nasce no primeiro teste */ }
+
       return res.status(200).json({
+        testaramComFoto, testesComFoto,
         de, ate,
         acessos: visitas.length,
         ficaram: ficaram.length,
