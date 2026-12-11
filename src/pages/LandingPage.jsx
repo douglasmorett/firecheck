@@ -352,10 +352,6 @@ export default function LandingPage() {
           <span className="lp-olho">Checklist auditado por IA</span>
           <h1>Seu funcionário marca "feito". <em>A IA confere se fez mesmo.</em></h1>
           <p className="lp-sub">Foto em cada tarefa e aviso no seu WhatsApp quando algo não foi feito.</p>
-          <div ref={heroCtaRef}>
-            <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>{CTA}</button>
-            <p className="lp-fine">7 dias de garantia · sem fidelidade · Pix ou cartão</p>
-          </div>
           <div className="lp-video lp-video-topo">
             <video
               ref={videoRef}
@@ -386,6 +382,10 @@ export default function LandingPage() {
                 <button className="lp-video-rever" onClick={() => { setVideoAcabou(false); tocarVideo(); }}>↻ Ver de novo</button>
               </div>
             )}
+          </div>
+          <div ref={heroCtaRef}>
+            <button className="lp-cta" onClick={() => testar('Hero: ver planos')}>{CTA}</button>
+            <p className="lp-fine">7 dias de garantia · sem fidelidade · Pix ou cartão</p>
           </div>
         </div>
       </section>
