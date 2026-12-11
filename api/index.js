@@ -2810,21 +2810,44 @@ function falhaDeDisponibilidade(mensagem) {
 // sabia aprovar ou reprovar. A mesma foto podia passar numa e reprovar na
 // outra. Agora as duas montam o prompt e leem a resposta por aqui
 // (Douglas, 21/11/2026).
-function promptDaConferencia(textoDaTarefa, criterio) {
+// O que o funcionário marcou na tarefa, em palavras, para a IA julgar a foto
+// junto com a resposta. Sem isso a IA reprovava a foto do lugar vazio de quem
+// contou 0 manjericão, e a foto sem massa de quem respondeu "Não, só deu tempo
+// de abrir as telas" (Pizzaria 17, 07–11/12/2026).
+function respostaDoFuncionario(tarefa) {
+  const t = tarefa || {};
+  const v = t.done;
+  if (v === undefined || v === null || v === '') return '';
+  if (t.type === 'boolean') return v === true ? 'marcou como FEITA' : v === false ? 'marcou como NÃO FEITA' : '';
+  if (t.type === 'numeric' || t.type === 'stock') return `informou a quantidade ${v}${t.unit && t.unit !== 'un' ? ' ' + t.unit : ''}`;
+  if (t.type === 'itemlist' && Array.isArray(v)) {
+    const itens = (t.options || []).filter((_, i) => v.includes(i));
+    return itens.length ? `marcou os itens: ${itens.join('; ')}` : 'não marcou nenhum item';
+  }
+  if (Array.isArray(v)) return `respondeu: ${v.join('; ')}`;
+  return `respondeu: "${String(v).slice(0, 200)}"`;
+}
+
+function promptDaConferencia(textoDaTarefa, criterio, contexto = {}) {
   const criterioLimpo = typeof criterio === 'string' ? criterio.trim().slice(0, 600) : '';
-  return `Você confere a foto que um funcionário tirou como prova de uma tarefa.
+  const resposta = typeof contexto.resposta === 'string' ? contexto.resposta.trim().slice(0, 300) : '';
+  const nFotos = Number(contexto.nFotos) > 1 ? Number(contexto.nFotos) : 1;
+  return `Você confere ${nFotos > 1 ? `as ${nFotos} fotos` : 'a foto'} que um funcionário tirou como prova de uma tarefa.
 
 TAREFA: "${String(textoDaTarefa || '').slice(0, 400)}"
 ${criterioLimpo ? `O QUE O GESTOR EXIGE NESTA FOTO: "${criterioLimpo}"` : 'O gestor não escreveu um critério específico: julgue apenas pelo texto da tarefa, e seja generoso.'}
+${resposta ? `O QUE O FUNCIONÁRIO RESPONDEU NO APP: ${resposta}` : ''}
 
 Como julgar:
+${nFotos > 1 ? `- As ${nFotos} fotos são da MESMA tarefa: julgue o conjunto. O que aparece em qualquer uma delas conta. Nunca diga que falta algo que está em outra foto.\n` : ''}- A foto tem que ser coerente com a RESPOSTA do funcionário. Se ele disse que não fez, que não deu tempo, que contou 0, que não tem ou que acabou, uma foto mostrando o lugar vazio, o item faltando ou a tarefa por fazer está CERTA: aprove. Ele foi honesto; o app já registra a resposta dele.
+- A foto pode mostrar o RESULTADO depois da tarefa feita. "Colocar ovos para cozinhar" é cumprida por uma foto dos ovos já cozidos; "filtrar o óleo" não exige óleo claro (óleo usado continua escuro depois de filtrado). Julgue se a ação pedida foi feita, não se o objeto ficou perfeito.
 - Verifique somente se a tarefa foi cumprida${criterioLimpo ? ' segundo o critério acima' : ''}. Ignore bagunça de fundo, itens irrelevantes, enquadramento e iluminação.
 - Reconheça o item pelo ASPECTO: forma, cor, tamanho, embalagem, quantidade e o jeito como aparece. O NOME do produto NÃO precisa estar escrito na embalagem nem na foto. Se a tarefa fala de "calabresa" e a foto mostra pacotes de linguiça, é calabresa: aprove.
 - Tarefa que cita o NOME de um lugar ou equipamento ("Freezer Horizontal 3", "Bancada 2"): você não tem como saber qual é pelo aspecto. Aprove se a foto mostra o TIPO de lugar pedido; nunca exija placa, etiqueta ou número visível.
 - Tarefa de contagem ou quantidade ("20 pacotes"): confira só se o item aparece. Não tente contar nem reprove porque não dá para ver todas as unidades.
 - Tarefa de organização ou limpeza: julgue com generosidade, como o dono julgaria de relance. Só reprove com desordem ou sujeira EVIDENTE; "poderia estar melhor" é aprovado.
 - Reprovar tem custo alto: acusa uma pessoa de não ter feito o trabalho. Só reprove quando a foto mostrar CLARAMENTE que a tarefa não foi cumprida. Falta de texto, rótulo, placa ou marca legível NÃO é motivo.
-- Foto escura, tremida, cortada, distante ou ambígua NÃO é reprovação: é "incerto".
+- Foto escura, tremida, borrada, cortada, distante ou ambígua NÃO é reprovação: é "incerto". Se você precisa adivinhar o que está na foto, é "incerto".
 - Se você não conseguiria defender a reprovação olhando a pessoa nos olhos, o resultado é "incerto".
 
 Responda ESTRITAMENTE em JSON:
@@ -2850,6 +2873,33 @@ function lerVereditoDaIa(texto) {
   const mensagem = String(bruto.mensagem || bruto.message || '').slice(0, 300)
     || (resultado === 'aprovado' ? 'Foto conferida.' : 'Não foi possível conferir esta foto.');
   return { resultado, mensagem, confianca: confianca || 'media' };
+}
+
+// Segunda opinião antes de acusar alguém. No teste com 30 fotos reais da
+// Pizzaria 17 (11/12/2026) a IA ainda reprovou, de uma vez só, uma TV que estava
+// desligada na foto e uma foto tremida. Reprovação agora precisa de duas: a
+// primeira leitura e uma conferência que só confirma se a foto mostrar
+// claramente o motivo. Custa uma chamada a mais só nas reprovações (~4% das fotos).
+function promptDaSegundaOpiniao(textoDaTarefa, criterio, contexto, motivo) {
+  return `${promptDaConferencia(textoDaTarefa, criterio, contexto)}
+
+ATENÇÃO: um primeiro conferente reprovou com este motivo: "${String(motivo || '').slice(0, 300)}".
+Olhe de novo e confirme SOMENTE se o motivo estiver claramente visível na foto. Se o que ele disse não aparece, se a foto está tremida, escura ou não dá para ter certeza, ou se a foto é coerente com a resposta do funcionário, NÃO confirme: responda "aprovado" ou "incerto".`;
+}
+
+// Confere as fotos de uma tarefa (uma ou várias, a mesma tarefa) e devolve o
+// veredito já lido. Usada na hora da foto e na auditoria de fundo.
+async function conferirFotosComIa(model, textoDaTarefa, criterio, contexto, partes) {
+  const pede = async (prompt) => {
+    const r = await model.generateContent([prompt, ...partes]);
+    return lerVereditoDaIa((await r.response).text());
+  };
+  const primeiro = await pede(promptDaConferencia(textoDaTarefa, criterio, contexto));
+  if (primeiro.resultado !== 'reprovado') return primeiro;
+  // Quem marcou a tarefa como NÃO feita já disse a verdade: a foto não acusa.
+  if (contexto && contexto.naoFeita) return { ...primeiro, resultado: 'nao_conferido' };
+  const segundo = await pede(promptDaSegundaOpiniao(textoDaTarefa, criterio, contexto, primeiro.mensagem));
+  return segundo.resultado === 'reprovado' ? primeiro : { ...segundo, resultado: segundo.resultado === 'aprovado' ? 'aprovado' : 'nao_conferido' };
 }
 
 // A foto desta tarefa ainda precisa passar pela auditoria de fundo? Sem
@@ -2937,18 +2987,19 @@ async function processAuditForSubmission(pool, submissionId) {
     if (!task.photo || task.forceOverride || !faltaAuditarDeFundo(feedbackInfo[task.id])) continue;
 
     try {
-      let base64Data = '';
-      let mimeType = "image/jpeg";
-
-      if (task.photo.startsWith('http')) {
-        const encodedUrl = encodeURI(task.photo);
-        const imgRes = await fetch(encodedUrl);
-        if (!imgRes.ok) throw new Error(`Fetch da foto falhou: ${imgRes.status}`);
-        const arrayBuffer = await imgRes.arrayBuffer();
-        base64Data = Buffer.from(arrayBuffer).toString('base64');
-        mimeType = imgRes.headers.get('content-type') || "image/jpeg";
-      } else {
-        base64Data = task.photo.split(',')[1] || task.photo;
+      // Todas as fotos da tarefa de uma vez: conferida uma por uma, "Abastecer
+      // as 2 geladeiras" reprovava a foto 1 por não mostrar a geladeira da foto 2.
+      const fotos = (Array.isArray(task.photos) && task.photos.length ? task.photos : [task.photo]).filter(Boolean).slice(0, 4);
+      const partes = [];
+      for (const foto of fotos) {
+        if (String(foto).startsWith('http')) {
+          const imgRes = await fetch(encodeURI(foto));
+          if (!imgRes.ok) throw new Error(`Fetch da foto falhou: ${imgRes.status}`);
+          const arrayBuffer = await imgRes.arrayBuffer();
+          partes.push({ inlineData: { data: Buffer.from(arrayBuffer).toString('base64'), mimeType: imgRes.headers.get('content-type') || "image/jpeg" } });
+        } else {
+          partes.push({ inlineData: { data: String(foto).split(',')[1] || foto, mimeType: "image/jpeg" } });
+        }
       }
 
       // A mesma régua da conferência na hora da foto (promptDaConferencia), com
@@ -2956,11 +3007,11 @@ async function processAuditForSubmission(pool, submissionId) {
       // mandava conferir o que foi "explicitamente pedido" e ignorava o critério:
       // "calabresa pct 2,5kg" reprovou com os pacotes de linguiça na foto porque
       // a palavra não estava escrita na embalagem.
-      const prompt = promptDaConferencia(task.text, task.aiCriteria || task.criteria || '');
-
-      const result = await model.generateContent([prompt, { inlineData: { data: base64Data, mimeType } }]);
-      const response = await result.response;
-      const veredito = lerVereditoDaIa(response.text());
+      const veredito = await conferirFotosComIa(model, task.text, task.aiCriteria || task.criteria || '', {
+        resposta: respostaDoFuncionario(task),
+        nFotos: partes.length,
+        naoFeita: task.type === 'boolean' && task.done === false,
+      }, partes);
 
       // "incerto", e não "nao_conferido": é o que diz à busca de pendentes que
       // a auditoria de fundo já olhou esta foto e não há mais o que tentar.
@@ -9597,8 +9648,15 @@ Responda APENAS com JSON válido.`;
         if (!autorAudit) return res.status(401).json({ error: 'Token inválido ou ausente.' });
 
         const { taskId, taskText, photoBase64, criteria } = req.body;
+        // A resposta do funcionário (sim/não, quantidade, opção), montada aqui a
+        // partir de tipo e valor da tarefa, como na auditoria de fundo.
+        const resposta = respostaDoFuncionario(req.body.tarefa);
+        // photosBase64: todas as fotos da tarefa (o app manda desde 11/12/2026);
+        // photoBase64 sozinho é o app antigo, que ainda está nos celulares.
+        const fotosDaTarefa = (Array.isArray(req.body.photosBase64) ? req.body.photosBase64 : [photoBase64])
+          .filter(f => typeof f === 'string' && f).slice(0, 4);
 
-        if (!photoBase64 || typeof photoBase64 !== 'string') {
+        if (!fotosDaTarefa.length) {
           return res.status(200).json({ resultado: 'nao_conferido', mensagem: 'Sem foto para conferir.', approved: true });
         }
 
@@ -9630,19 +9688,12 @@ Responda APENAS com JSON válido.`;
               ]
             });
 
-            const base64Data = photoBase64.split(',')[1] || photoBase64;
             // A régua é a mesma da auditoria de fundo (promptDaConferencia).
-            const prompt = promptDaConferencia(taskText, criteria);
-
-            const result = await model.generateContent([
-              prompt,
-              { inlineData: { data: base64Data, mimeType: "image/jpeg" } }
-            ]);
-
-            const response = await result.response;
-            const text = response.text();
-
-            const { resultado, mensagem, confianca } = lerVereditoDaIa(text);
+            const { resultado, mensagem, confianca } = await conferirFotosComIa(model, taskText, criteria, {
+              resposta,
+              nFotos: fotosDaTarefa.length,
+              naoFeita: req.body.tarefa?.type === 'boolean' && req.body.tarefa?.done === false,
+            }, fotosDaTarefa.map(f => ({ inlineData: { data: f.split(',')[1] || f, mimeType: "image/jpeg" } })));
 
             return res.status(200).json({
               taskId,

@@ -627,6 +627,11 @@ export default function ChecklistExecution() {
           taskText: task.text,
           criteria: task.aiCriteria || task.criteria || '',
           photoBase64: photoUrl,
+          // Todas as fotos da tarefa e a resposta dele: conferida sozinha, a foto 1
+          // de "Abastecer as 2 geladeiras" reprovava por não mostrar a da foto 2, e
+          // a foto do lugar vazio de quem contou 0 reprovava (Pizzaria 17, 12/2026).
+          photosBase64: [...(Array.isArray(task.photos) ? task.photos : []).filter(f => f !== photoUrl), photoUrl].slice(-4),
+          tarefa: { type: task.type, done: task.done, unit: task.unit, options: task.options },
         }),
       });
       if (!res.ok) throw new Error(`status ${res.status}`);
@@ -656,6 +661,23 @@ export default function ChecklistExecution() {
       });
     }
   }, []);
+
+  // Reprovou e depois a pessoa mudou a resposta (ex.: marcou "não deu tempo"
+  // depois da foto): confere de novo com a resposta nova.
+  const respostaConferidaRef = useRef({});
+  useEffect(() => {
+    for (const t of tasks) {
+      const fb = aiFeedback[t.id];
+      const ultima = Array.isArray(t.photos) && t.photos.length ? t.photos[t.photos.length - 1] : t.photo;
+      if (!fb || fb.resultado !== 'reprovado' || !ultima || conferindo[t.id]) continue;
+      const chave = JSON.stringify(t.done ?? null);
+      if (respostaConferidaRef.current[t.id] === undefined) { respostaConferidaRef.current[t.id] = chave; continue; }
+      if (respostaConferidaRef.current[t.id] !== chave) {
+        respostaConferidaRef.current[t.id] = chave;
+        conferirFoto(t, ultima);
+      }
+    }
+  }, [tasks, aiFeedback, conferindo, conferirFoto]);
 
   useEffect(() => { conferindoRef.current = conferindo; }, [conferindo]);
   useEffect(() => { aiFeedbackRef.current = aiFeedback; }, [aiFeedback]);

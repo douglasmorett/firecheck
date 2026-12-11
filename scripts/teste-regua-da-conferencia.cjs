@@ -1,6 +1,6 @@
 const fs=require('fs');const s=fs.readFileSync('api/index.js','utf8').replace(/\r\n/g,'\n');
 const pega=(n)=>{const i=s.indexOf('function '+n+'(');let d=0,j=s.indexOf('{',s.indexOf(')',i));for(let k=j;k<s.length;k++){if(s[k]==='`'){k=s.indexOf('`;',k+1);continue;}if(s[k]==='{')d++;if(s[k]==='}'){d--;if(d===0)return s.slice(i,k+1);}}};
-eval(pega('promptDaConferencia')+'\n'+pega('lerVereditoDaIa')+'\n'+pega('faltaAuditarDeFundo')+'\nglobalThis.T={promptDaConferencia,lerVereditoDaIa,faltaAuditarDeFundo}');
+eval(pega('respostaDoFuncionario')+'\n'+pega('promptDaConferencia')+'\n'+pega('lerVereditoDaIa')+'\n'+pega('faltaAuditarDeFundo')+'\nglobalThis.T={respostaDoFuncionario,promptDaConferencia,lerVereditoDaIa,faltaAuditarDeFundo}');
 let f=0;const c=(o,a,e)=>{const ok=JSON.stringify(a)===JSON.stringify(e);if(!ok)f++;console.log((ok?'✅ ':'❌ ')+o+(ok?'':' -> '+JSON.stringify(a)));};
 const p=T.promptDaConferencia('calabresa pct 2,5kg (congelada)','');
 c('prompt cita a tarefa',p.includes('calabresa pct 2,5kg (congelada)'),true);
@@ -19,4 +19,10 @@ c('aprovado na hora: não audita de novo',T.faltaAuditarDeFundo({status:'success
 c('reprovado na hora: não audita de novo',T.faltaAuditarDeFundo({status:'warning',resultado:'reprovado'}),false);
 c('incerto da auditoria de fundo: fechado',T.faltaAuditarDeFundo({status:'neutro',resultado:'incerto',auditadoEm:'x'}),false);
 c('veredito antigo (só status): não audita de novo',T.faltaAuditarDeFundo({status:'warning',message:'x'}),false);
+c('contou 0: resposta vai com a quantidade',T.respostaDoFuncionario({type:'numeric',done:0,unit:'un'}),'informou a quantidade 0');
+c('sim/não falso: NÃO FEITA',T.respostaDoFuncionario({type:'boolean',done:false}),'marcou como NÃO FEITA');
+c('múltipla escolha: texto da opção',T.respostaDoFuncionario({type:'multiple',done:'Não, só deu tempo de abrir as telas'}),'respondeu: "Não, só deu tempo de abrir as telas"');
+c('lista: itens marcados',T.respostaDoFuncionario({type:'itemlist',done:[1],options:['pás','paredes']}),'marcou os itens: paredes');
+c('sem resposta: nada',T.respostaDoFuncionario({type:'boolean',done:null}),'');
+c('prompt com resposta e 2 fotos',(()=>{const p=T.promptDaConferencia('Abastecer as 2 geladeiras','',{resposta:'marcou como FEITA',nFotos:2});return p.includes('as 2 fotos')&&p.includes('O QUE O FUNCIONÁRIO RESPONDEU NO APP: marcou como FEITA')&&p.includes('julgue o conjunto');})(),true);
 console.log(f?'❌ '+f+' falha(s)':'✅ tudo certo');process.exit(f?1:0);
