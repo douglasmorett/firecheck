@@ -1,0 +1,40 @@
+/* Quiz da dor (/diagnostico): por cima do visual da landing, só o que o quiz tem de próprio. */
+.qd { min-height: 100vh; }
+.qd-logo span { font-weight: 600; font-size: 15px; color: var(--lp-mu); }
+.qd-caixa { max-width: 620px; }
+.qd-h1 { font-size: 34px; margin: 16px 0 12px; }
+.qd-h2 { font-size: 24px; line-height: 1.2; margin: 10px 0 8px; }
+.qd-cta { width: 100%; margin-top: 22px; }
+.qd-cta:disabled { opacity: .45; cursor: default; }
+.qd-nota { font-size: 13px; color: var(--lp-mu); text-align: center; margin: 12px 0 0; }
+
+.qd-progresso { height: 6px; background: var(--lp-fio); border-radius: 3px; overflow: hidden; }
+.qd-progresso i { display: block; height: 100%; background: var(--lp-p); transition: width .4s var(--lp-mola); }
+.qd-conta-passo { font-size: 13px; color: var(--lp-mu); margin: 10px 0 0; }
+
+.qd-opcoes { display: grid; gap: 10px; margin-top: 18px; }
+.qd-opcao { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; font-size: 16px; line-height: 1.35; color: var(--lp-tx);
+  background: #fff; border: 1px solid var(--lp-fio); border-radius: var(--lp-rc); padding: 15px 16px; min-height: 56px; cursor: pointer; transition: border-color .2s, background .2s; }
+.qd-opcao:hover { border-color: var(--lp-p); }
+.qd-opcao.on { border-color: var(--lp-p); background: rgb(var(--primary-rgb) / .06); }
+.qd-caixinha { flex-shrink: 0; width: 20px; height: 20px; border: 2px solid #C9C5BE; border-radius: 3px; }
+.qd-opcao.on .qd-caixinha { background: var(--lp-p); border-color: var(--lp-p); box-shadow: inset 0 0 0 3px #fff; }
+.qd-voltar { display: block; margin: 18px auto 0; background: none; border: 0; font: inherit; font-size: 14px; color: var(--lp-mu); text-decoration: underline; cursor: pointer; padding: 8px; }
+
+.qd-contas { display: grid; gap: 12px; margin: 20px 0 8px; }
+.qd-conta { background: #fff; border-radius: var(--lp-rc); box-shadow: 0 0 0 1px var(--lp-fio); padding: 16px 18px; }
+.qd-conta b { display: block; font-size: 26px; font-weight: 700; letter-spacing: -.03em; color: var(--lp-p); }
+.qd-conta span { display: block; font-size: 14px; line-height: 1.4; color: #4A4A52; margin-top: 4px; }
+
+.qd-lista { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; }
+.qd-lista li { background: #fff; border-radius: var(--lp-rc); box-shadow: 0 0 0 1px var(--lp-fio); padding: 14px 16px; font-size: 15px; line-height: 1.4; color: #4A4A52; }
+.qd-lista li b { color: var(--lp-tx); }
+.qd-print { margin: 20px 0 0; }
+.qd-print img { display: block; width: 100%; max-width: 360px; margin: 0 auto; border-radius: var(--lp-rc); box-shadow: var(--lp-moldura); }
+.qd-print figcaption { font-size: 13px; color: var(--lp-mu); text-align: center; margin-top: 12px; }
+.qd-paga { margin-top: 20px; }
+
+@media (min-width: 900px) {
+  .qd-h1 { font-size: 46px; }
+  .qd-h2 { font-size: 30px; }
+}

@@ -62,7 +62,7 @@ function SeloDeGarantia({ tamanho = 150 }) {
 
 // Os dois planos lado a lado (Douglas 11/12/2026: "para o cliente ver os dois"; antes era
 // uma chave Mensal / Anual com um cartão por vez, aberta no anual). No celular, um embaixo do outro.
-function EscolhaDoPlano({ onAssinar }) {
+export function EscolhaDoPlano({ onAssinar }) {
   return (
     <div className="lp-escolha lp-planos-lado">
       <div className="lp-plano lp-plano-unico">
@@ -96,7 +96,7 @@ function EscolhaDoPlano({ onAssinar }) {
 }
 
 const ZAP = 'https://wa.me/5522981118514?text=Olá,%20estou%20no%20site%20do%20FireCheck%20e%20gostaria%20de%20tirar%20uma%20dúvida.';
-const ZAP_MAIS_DE_10 = 'https://wa.me/5522981118514?text=Olá,%20tenho%20mais%20de%2010%20funcionários%20e%20gostaria%20de%20um%20plano%20personalizado%20do%20FireCheck.';
+export const ZAP_MAIS_DE_10 = 'https://wa.me/5522981118514?text=Olá,%20tenho%20mais%20de%2010%20funcionários%20e%20gostaria%20de%20um%20plano%20personalizado%20do%20FireCheck.';
 
 // Telas do "Veja por dentro" (loja de exemplo Sabor da Praça, ambiente de gravação, 11/12/2026).
 const TELAS_DENTRO = [

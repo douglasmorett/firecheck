@@ -23,6 +23,7 @@ const LandingPage = lazy(() => import('./pages/LandingPage'));
 const Checkout = lazy(() => import('./pages/Checkout'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const QuizFunnel = lazy(() => import('./pages/QuizFunnel'));
+const QuizDaDor = lazy(() => import('./pages/QuizDaDor'));
 const TermsOfUse = lazy(() => import('./pages/TermsOfUse'));
 const RenewPlan = lazy(() => import('./pages/RenewPlan'));
 const AtivarCodigo = lazy(() => import('./pages/AtivarCodigo'));
@@ -210,6 +211,8 @@ function App() {
           <Route path="/" element={Capacitor.isNativePlatform() ? <Navigate to="/login" /> : <LandingPage />} />
           <Route path="/checkout" element={<Checkout />} />
           <Route path="/quiz" element={<QuizFunnel />} />
+          {/* Quiz da dor (12/12/2026): só para criativo de curiosidade, que não diz o que é o produto. */}
+          <Route path="/diagnostico" element={<QuizDaDor />} />
           <Route path="/obrigado" element={<ThankYou />} />
           
           {/* Programa de Revenda / Afiliados */}
