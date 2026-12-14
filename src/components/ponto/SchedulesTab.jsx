@@ -38,6 +38,7 @@ export default function SchedulesTab({ schedules, userProfile, onSchedulesChange
   const [error, setError] = useState(null);
 
   const handleEditSchedule = (sch) => {
+    setValeAPartirDe(sch.troca_desde || new Date().toLocaleDateString("en-CA"));
     let parsedWd = scheduleForm.weekdays;
     try {
       if (typeof sch.weekdays === 'string') parsedWd = JSON.parse(sch.weekdays);

@@ -32,8 +32,8 @@ const pool = { query: async (sql, p = []) => {
 const f = vm.runInNewContext([
   'let historicoDeEscalaPronto = false;',
   funcao('carregarEscalaDoFuncionario'), funcao('garantirHistoricoDeEscala'), funcao('diaDeInicioDaEscala'),
-  funcao('guardarEscalaAnterior'), funcao('jornadaNoDia'), funcao('jornadaDaEscala'),
-  '({ carregarEscalaDoFuncionario, guardarEscalaAnterior, jornadaNoDia, diaDeInicioDaEscala })',
+  funcao('guardarEscalaAnterior'), funcao('jornadaNoDia'), funcao('jornadaDaEscala'), funcao('mesmaEscala'),
+  '({ carregarEscalaDoFuncionario, guardarEscalaAnterior, jornadaNoDia, diaDeInicioDaEscala, mesmaEscala })',
 ].join('\n'), { Date, JSON, Number, String, Math });
 
 const entradaEm = async (dia) => f.jornadaNoDia(await f.carregarEscalaDoFuncionario(pool, 7), dia).horaEntrada;
@@ -63,6 +63,32 @@ historico = []; usuario.schedule_id = null;
 await trocar(1, '2026-12-16');
 assert.equal(historico.length, 0);
 assert.equal(await entradaEm('2026-12-01'), '08:00');
+
+// Dany Vet (14/12): trocou 44h→42h com a data de hoje (a tela abre com hoje) e
+// salvou de novo só mudando a data para depois de amanhã. Hoje e amanhã: 44h.
+const hoje = f.diaDeInicioDaEscala();
+const depois = (n) => new Date(Date.parse(hoje) + n * 864e5).toISOString().slice(0, 10);
+const saidaEm = async (dia) => f.jornadaNoDia(await f.carregarEscalaDoFuncionario(pool, 7), dia).horaSaida;
+historico = []; usuario.schedule_id = 1; escalas[1] = turno(1, '08:00', '17:00');
+await f.guardarEscalaAnterior(pool, 7, 'pet', hoje);
+escalas[1] = turno(1, '08:00', '16:00');
+await f.guardarEscalaAnterior(pool, 7, 'pet', depois(2), true);
+assert.equal(historico.length, 1, 'não guarda a escala nova como antiga');
+assert.equal(await saidaEm(hoje), '17:00', 'hoje continua 44h');
+assert.equal(await saidaEm(depois(1)), '17:00', 'amanhã continua 44h');
+assert.equal(await saidaEm(depois(2)), '16:00', 'a partir do dia escolhido, 42h');
+// Salvar sem mexer em nada numa escala trocada há tempos não mexe no passado.
+historico = [{ valido_ate: '2026-01-10', escala: { schedule: turno(1, '08:00', '17:00'), weekdays: [], ficha: {} } }];
+await f.guardarEscalaAnterior(pool, 7, 'pet', depois(3), true);
+assert.equal(historico[0].valido_ate, '2026-01-10');
+assert.equal(historico.length, 1);
+
+const sal = { type: 'fixed', hora_entrada: '08:00:00', hora_saida: '16:00:00', intervalo_inicio: null, intervalo_fim: null, tolerancia: 10, cycle_work_days: null, cycle_off_days: null, saturday_active: false, sunday_active: false };
+const dias = [{ weekday: 1, is_workday: true, hora_entrada: '08:00:00', hora_saida: '16:00:00', intervalo_inicio: null, intervalo_fim: null }];
+const tela = { ...sal, hora_entrada: '08:00', hora_saida: '16:00', intervalo_inicio: '', tolerancia: '10', weekdays: [{ weekday: 1, hora_entrada: '08:00', hora_saida: '16:00', intervalo_inicio: '', intervalo_fim: '' }] };
+assert.equal(f.mesmaEscala(sal, dias, tela), true, 'só a data mudou');
+assert.equal(f.mesmaEscala(sal, dias, { ...tela, hora_saida: '17:00' }), false, 'mudou o horário');
+assert.equal(f.mesmaEscala(sal, dias, { ...tela, weekdays: [{ ...tela.weekdays[0], hora_saida: '15:00' }] }), false, 'mudou um dia');
 
 assert.equal(f.diaDeInicioDaEscala('2026-12-16'), '2026-12-16');
 assert.match(f.diaDeInicioDaEscala('abc'), /^\d{4}-\d{2}-\d{2}$/);

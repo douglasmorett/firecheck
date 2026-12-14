@@ -1737,12 +1737,17 @@ function diaDeInicioDaEscala(valor) {
  * Antes de mudar a escala de alguém, guarda a que valia até `inicio`. Quem não
  * tinha escala não ganha histórico: a primeira escala vale para tudo, como sempre.
  */
-async function guardarEscalaAnterior(pool, userId, store, inicio) {
+async function guardarEscalaAnterior(pool, userId, store, inicio, soAData = false) {
   const atual = await carregarEscalaDoFuncionario(pool, userId);
   if (!atual) return;
   // Já havia uma troca marcada para essa data ou depois: o que vale antes de
   // `inicio` é a linha dela, só que agora ela termina em `inicio`.
-  const posterior = (atual.historico || []).find(h => h.valido_ate >= inicio);
+  // Salvou de novo sem mexer no horário, só na data: quem muda é a data da troca
+  // feita hoje. Dany Vet (14/12): trocou 44h→42h com a data de hoje e, ao pôr o
+  // dia 16, a escala nova (42h) foi guardada como se fosse a antiga.
+  const hoje = diaDeInicioDaEscala();
+  const posterior = (atual.historico || []).find(h => h.valido_ate >= inicio || (soAData && h.valido_ate >= hoje));
+  if (soAData && !posterior) return;
   if (posterior) {
     await pool.query('DELETE FROM ponto_escala_historico WHERE user_id = $1 AND valido_ate > $2', [userId, posterior.valido_ate]);
     await pool.query('UPDATE ponto_escala_historico SET valido_ate = $3 WHERE user_id = $1 AND valido_ate = $2', [userId, posterior.valido_ate, inicio]);
@@ -1757,10 +1762,25 @@ async function guardarEscalaAnterior(pool, userId, store, inicio) {
 }
 
 /** O mesmo para todo mundo que usa a escala que vai mudar ou ser apagada. */
-async function guardarEscalaDeQuemUsa(pool, scheduleId, store, inicio) {
+async function guardarEscalaDeQuemUsa(pool, scheduleId, store, inicio, soAData = false) {
   const { rows } = await pool.query(
     'SELECT u.id, u.store FROM users u JOIN work_schedules w ON w.id = u.schedule_id WHERE w.id = $1 AND LOWER(w.store) = LOWER($2)', [scheduleId, store]);
-  for (const u of rows) await guardarEscalaAnterior(pool, u.id, u.store, inicio);
+  for (const u of rows) await guardarEscalaAnterior(pool, u.id, u.store, inicio, soAData);
+}
+
+/** O horário que chegou da tela é o mesmo que está salvo? (então só a data mudou) */
+function mesmaEscala(salva, diasSalvos, nova) {
+  const t = v => String(v ?? '').slice(0, 5);
+  const v = x => String(x ?? '');
+  for (const c of ['hora_entrada', 'hora_saida', 'intervalo_inicio', 'intervalo_fim']) if (t(salva[c]) !== t(nova[c])) return false;
+  for (const c of ['type', 'tolerancia', 'cycle_work_days', 'cycle_off_days', 'saturday_active', 'sunday_active']) if (v(salva[c]) !== v(nova[c])) return false;
+  const novos = Array.isArray(nova.weekdays) ? nova.weekdays : [];
+  if (novos.length !== diasSalvos.length) return false;
+  return novos.every(n => {
+    const s = diasSalvos.find(d => Number(d.weekday) === Number(n.weekday));
+    return s && (s.is_workday !== false) === (n.is_workday !== false)
+      && ['hora_entrada', 'hora_saida', 'intervalo_inicio', 'intervalo_fim'].every(c => t(s[c]) === t(n[c]));
+  });
 }
 
 function jornadaNoDia(escala, date) {
@@ -7337,6 +7357,13 @@ export default async function handler(req, res) {
           const { rows: wds } = await pool.query('SELECT * FROM schedule_weekdays WHERE schedule_id = $1 ORDER BY weekday', [rows[i].id]);
           rows[i].weekdays = wds;
         }
+        // A data da troca feita hoje (ou marcada para depois), para a tela mostrar a
+        // que foi salva e não sempre a de hoje.
+        await garantirHistoricoDeEscala(pool);
+        const { rows: trocas } = await pool.query(
+          `SELECT u.schedule_id, to_char(MAX(h.valido_ate), 'YYYY-MM-DD') AS desde FROM ponto_escala_historico h JOIN users u ON u.id = h.user_id
+           WHERE LOWER(u.store) = LOWER($1) AND h.valido_ate >= $2 GROUP BY u.schedule_id`, [store, diaDeInicioDaEscala()]);
+        for (const r of rows) r.troca_desde = trocas.find(x => String(x.schedule_id) === String(r.id))?.desde || null;
         return res.status(200).json(rows);
       }
 
@@ -7373,7 +7400,10 @@ export default async function handler(req, res) {
 
       if (method === 'PUT' && scheduleId) {
         const { name, type, hora_entrada, hora_saida, intervalo_inicio, intervalo_fim, tolerancia, cycle_work_days, cycle_off_days, saturday_active, sunday_active, color, weekdays } = req.body;
-        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala(req.body.vale_a_partir_de));
+        const { rows: salvas } = await pool.query('SELECT * FROM work_schedules WHERE id = $1 AND LOWER(store) = LOWER($2)', [scheduleId, store]);
+        const { rows: diasSalvos } = await pool.query('SELECT * FROM schedule_weekdays WHERE schedule_id = $1', [scheduleId]);
+        const soAData = !!salvas[0] && mesmaEscala(salvas[0], diasSalvos, req.body);
+        await guardarEscalaDeQuemUsa(pool, scheduleId, store, diaDeInicioDaEscala(req.body.vale_a_partir_de), soAData);
         const { rows } = await pool.query(
           `UPDATE work_schedules SET name = $1, type = $2, hora_entrada = $3, hora_saida = $4, intervalo_inicio = $5, intervalo_fim = $6, tolerancia = $7, cycle_work_days = $8, cycle_off_days = $9, saturday_active = $10, sunday_active = $11, color = $12
            WHERE id = $13 AND LOWER(store) = LOWER($14) RETURNING *`,
