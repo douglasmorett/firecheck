@@ -685,6 +685,15 @@ const COLABORADORES_POR_PLANO = {
 };
 
 /**
+ * Plano sob medida (14/12/2026): a oferta da Cakto traz a quantidade no nome
+ * ("FireCheck Até 60 pessoas - Anual"). Acima de 10, o plano é o mesmo do de 10
+ * (checklists10_*) e o teto vai na coluna `ponto_limit`. 0 = nome sem quantidade.
+ */
+function pessoasDaOferta(nome) {
+  return Number(/(\d{1,3})\s*pessoas/i.exec(String(nome || ''))?.[1]) || 0;
+}
+
+/**
  * Teto de colaboradores da conta.
  *
  * A coluna `ponto_limit` nasceu com DEFAULT 5, quando o limite era só do módulo
@@ -6100,7 +6109,8 @@ export default async function handler(req, res) {
                 const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist') || lowerProduct.includes('firecheck assinatura'));
 
                 // Plano de entrada (R$ 67): o produto da Cakto tem "10 pessoas" no nome.
-                if (/10 pessoas|at[eé] 10/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
+                const pessoas = pessoasDaOferta(lowerProduct);
+                if (pessoas || /at[eé] 10\b/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
                 else if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
                 else if (ehSoPonto) detectedPlan = ehAnual ? 'ponto_anual' : 'ponto_mensal';
                 else if (ehSoChecklist) detectedPlan = ehAnual ? 'checklists_anual' : 'checklists_mensal';
@@ -6149,7 +6159,7 @@ export default async function handler(req, res) {
                   isAnnual,
                   subscriptionId,
                   pontoDoPlano,
-                  COLABORADORES_POR_PLANO[detectedPlan] || 5,
+                  pessoas > 10 ? pessoas : COLABORADORES_POR_PLANO[detectedPlan] || 5,
                   getPlanLimit(detectedPlan)
                 ]);
                 console.log(`[CAKTO] Usuário ${customerEmail} não existia e foi criado automaticamente.`);
@@ -6213,7 +6223,8 @@ export default async function handler(req, res) {
                 const ehSoChecklist = !ehCombo && !ehSoPonto && (lowerProduct.includes('checklist') || lowerProduct.includes('firecheck assinatura'));
 
                 // Plano de entrada (R$ 67): o produto da Cakto tem "10 pessoas" no nome.
-                if (/10 pessoas|at[eé] 10/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
+                const pessoas = pessoasDaOferta(lowerProduct);
+                if (pessoas || /at[eé] 10\b/.test(lowerProduct)) detectedPlan = ehAnual ? 'checklists10_anual' : 'checklists10_mensal';
                 else if (ehCombo) detectedPlan = ehAnual ? 'combo_anual' : 'combo_mensal';
                 else if (ehSoPonto) detectedPlan = ehAnual ? 'ponto_anual' : 'ponto_mensal';
                 else if (ehSoChecklist) detectedPlan = ehAnual ? 'checklists_anual' : 'checklists_mensal';
@@ -6319,6 +6330,7 @@ export default async function handler(req, res) {
                           plan = $2,
                           checklist_limit = $3,
                           expiration_date = NOW() + CASE WHEN $4 = true THEN INTERVAL '365 days' ELSE INTERVAL '30 days' END
+                          ${pessoas > 10 ? `, ponto_limit = ${pessoas}` : ''}
                           ${checklistsResetQuery}
                           ${subscriptionId ? `, ${subscriptionIdColumn} = $5` : ''}
                       WHERE LOWER(email) = LOWER($1)

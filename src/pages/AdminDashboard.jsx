@@ -305,10 +305,11 @@ const ehHojeEmSP = (data) => {
   return data && dia(data) === dia(Date.now());
 };
 // Nome legível do plano (o banco guarda o código: combo_anual, checklists10_mensal...).
-const nomeDoPlano = (plano = '') => {
+const nomeDoPlano = (plano = '', teto = 0) => {
   const p = String(plano || '').toLowerCase();
   const ciclo = p.endsWith('anual') ? ' · anual' : p.endsWith('mensal') ? ' · mensal' : '';
-  if (p.startsWith('checklists10')) return 'Até 10 pessoas' + ciclo;
+  // Sob medida: o plano é o de 10 e o teto contratado vem na conta.
+  if (p.startsWith('checklists10')) return `Até ${teto > 10 && teto < 999999 ? teto : 10} pessoas` + ciclo;
   if (p.startsWith('checklists')) return 'Até 30 pessoas' + ciclo;
   if (p.startsWith('combo')) return 'Checklist + Ponto' + ciclo;
   if (p.startsWith('ponto')) return 'Ponto' + ciclo;
@@ -4681,7 +4682,7 @@ export default function AdminDashboard() {
               <div className="fc-plano">
                 <div>
                   <span className="fc-olho-rot">Plano atual</span>
-                  <p className="fc-plano-nome">{nomeDoPlano(userProfile?.plan)}</p>
+                  <p className="fc-plano-nome">{nomeDoPlano(userProfile?.plan, Number(userProfile?.colaboradores_limite || userProfile?.ponto_limit || 0))}</p>
                   <span className="fc-selo" style={{ '--c': userProfile?.status === 'trial' ? '#FFB020' : '#2DD4A0', marginTop: '6px' }}><i /><span>{userProfile?.status === 'trial' ? 'Em teste' : 'Ativo'}</span></span>
                 </div>
                 <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>
