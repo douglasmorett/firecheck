@@ -31,7 +31,7 @@ const pool = { query: async (sql, p = []) => {
 
 const f = vm.runInNewContext([
   'let historicoDeEscalaPronto = false;',
-  funcao('carregarEscalaDoFuncionario'), funcao('garantirHistoricoDeEscala'), funcao('diaDeInicioDaEscala'),
+  funcao('carregarEscalaDoFuncionario'), funcao('garantirHistoricoDeEscala'), funcao('diaDeInicioDaEscala'), funcao('inicioDaJanelaDeTroca'),
   funcao('guardarEscalaAnterior'), funcao('jornadaNoDia'), funcao('jornadaDaEscala'), funcao('mesmaEscala'),
   '({ carregarEscalaDoFuncionario, guardarEscalaAnterior, jornadaNoDia, diaDeInicioDaEscala, mesmaEscala })',
 ].join('\n'), { Date, JSON, Number, String, Math });
@@ -82,6 +82,29 @@ historico = [{ valido_ate: '2026-01-10', escala: { schedule: turno(1, '08:00', '
 await f.guardarEscalaAnterior(pool, 7, 'pet', depois(3), true);
 assert.equal(historico[0].valido_ate, '2026-01-10');
 assert.equal(historico.length, 1);
+
+// Dany Vet (15/12): a troca 44h→42h foi gravada ONTEM; hoje ela põe a data de
+// depois de amanhã e salva. Antes nada mudava ("tentei salvar mas não registra").
+const ontem = depois(-1);
+historico = []; usuario.schedule_id = 1; escalas[1] = turno(1, '08:00', '17:00');
+await f.guardarEscalaAnterior(pool, 7, 'pet', ontem);
+escalas[1] = turno(1, '08:00', '16:00');
+assert.equal(await saidaEm(hoje), '16:00', 'antes: 42h desde ontem');
+await f.guardarEscalaAnterior(pool, 7, 'pet', depois(1), true);
+assert.equal(historico.length, 1, 'continua uma linha só');
+assert.equal(historico[0].valido_ate, depois(1), 'a troca de ontem passou para a data nova');
+assert.equal(await saidaEm(hoje), '17:00', 'hoje volta a 44h');
+assert.equal(await saidaEm(depois(1)), '16:00', 'da data nova em diante, 42h');
+// Salvar de novo sem mudar nada (a tela abre com a data salva) não mexe.
+await f.guardarEscalaAnterior(pool, 7, 'pet', depois(1), true);
+assert.equal(historico[0].valido_ate, depois(1));
+// Remarcar para antes da troca anterior não embaralha o histórico.
+historico = [
+  { valido_ate: depois(-10), escala: { schedule: turno(1, '07:00', '15:00'), weekdays: [], ficha: {} } },
+  { valido_ate: ontem, escala: { schedule: turno(1, '08:00', '17:00'), weekdays: [], ficha: {} } },
+];
+await f.guardarEscalaAnterior(pool, 7, 'pet', depois(-12), true);
+assert.deepEqual(historico.map(h => h.valido_ate), [depois(-10), ontem]);
 
 const sal = { type: 'fixed', hora_entrada: '08:00:00', hora_saida: '16:00:00', intervalo_inicio: null, intervalo_fim: null, tolerancia: 10, cycle_work_days: null, cycle_off_days: null, saturday_active: false, sunday_active: false };
 const dias = [{ weekday: 1, is_workday: true, hora_entrada: '08:00:00', hora_saida: '16:00:00', intervalo_inicio: null, intervalo_fim: null }];

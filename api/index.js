@@ -1733,6 +1733,12 @@ function diaDeInicioDaEscala(valor) {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 }
 
+/** Desde quando uma troca de escala ainda é "a última troca" que dá para remarcar (30 dias atrás). */
+function inicioDaJanelaDeTroca() {
+  const d = new Date(Date.parse(diaDeInicioDaEscala() + 'T12:00:00Z') - 30 * 864e5);
+  return d.toISOString().slice(0, 10);
+}
+
 /**
  * Antes de mudar a escala de alguém, guarda a que valia até `inicio`. Quem não
  * tinha escala não ganha histórico: a primeira escala vale para tudo, como sempre.
@@ -1745,9 +1751,22 @@ async function guardarEscalaAnterior(pool, userId, store, inicio, soAData = fals
   // Salvou de novo sem mexer no horário, só na data: quem muda é a data da troca
   // feita hoje. Dany Vet (14/12): trocou 44h→42h com a data de hoje e, ao pôr o
   // dia 16, a escala nova (42h) foi guardada como se fosse a antiga.
-  const hoje = diaDeInicioDaEscala();
-  const posterior = (atual.historico || []).find(h => h.valido_ate >= inicio || (soAData && h.valido_ate >= hoje));
-  if (soAData && !posterior) return;
+  //
+  // E a troca pode ser de ontem: a Dany (15/12) trocou no dia 14 e, ao pôr o dia
+  // 16 no dia 15, nada mudava (só se olhava troca de hoje em diante). Vale a
+  // ÚLTIMA troca feita nos últimos 30 dias — a mesma janela que a tela usa para
+  // abrir com a data salva (troca_desde). Troca mais antiga que isso não se mexe:
+  // salvar sem mudar nada numa escala trocada há meses não reescreve o passado.
+  const historico = atual.historico || [];
+  let posterior;
+  if (soAData) {
+    const ultima = historico[historico.length - 1];
+    const penultima = historico[historico.length - 2];
+    posterior = ultima && ultima.valido_ate >= inicioDaJanelaDeTroca() ? ultima : null;
+    if (!posterior || (penultima && inicio <= penultima.valido_ate)) return;
+  } else {
+    posterior = historico.find(h => h.valido_ate >= inicio);
+  }
   if (posterior) {
     await pool.query('DELETE FROM ponto_escala_historico WHERE user_id = $1 AND valido_ate > $2', [userId, posterior.valido_ate]);
     await pool.query('UPDATE ponto_escala_historico SET valido_ate = $3 WHERE user_id = $1 AND valido_ate = $2', [userId, posterior.valido_ate, inicio]);
@@ -7357,12 +7376,12 @@ export default async function handler(req, res) {
           const { rows: wds } = await pool.query('SELECT * FROM schedule_weekdays WHERE schedule_id = $1 ORDER BY weekday', [rows[i].id]);
           rows[i].weekdays = wds;
         }
-        // A data da troca feita hoje (ou marcada para depois), para a tela mostrar a
-        // que foi salva e não sempre a de hoje.
+        // A data da última troca (dos últimos 30 dias, ou marcada para depois), para a
+        // tela mostrar a que foi salva e não sempre a de hoje.
         await garantirHistoricoDeEscala(pool);
         const { rows: trocas } = await pool.query(
           `SELECT u.schedule_id, to_char(MAX(h.valido_ate), 'YYYY-MM-DD') AS desde FROM ponto_escala_historico h JOIN users u ON u.id = h.user_id
-           WHERE LOWER(u.store) = LOWER($1) AND h.valido_ate >= $2 GROUP BY u.schedule_id`, [store, diaDeInicioDaEscala()]);
+           WHERE LOWER(u.store) = LOWER($1) AND h.valido_ate >= $2 GROUP BY u.schedule_id`, [store, inicioDaJanelaDeTroca()]);
         for (const r of rows) r.troca_desde = trocas.find(x => String(x.schedule_id) === String(r.id))?.desde || null;
         return res.status(200).json(rows);
       }
