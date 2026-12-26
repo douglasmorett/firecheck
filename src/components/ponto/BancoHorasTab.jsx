@@ -24,7 +24,7 @@ function ocorrenciaDoDia(d) {
   if (d.em_andamento) return 'Em andamento';
   if (d.falta) return 'Falta';
   if (d.incompleto) return 'Batida faltando';
-  if (d.folga) return d.batidas.length ? 'Folga trabalhada' : 'Folga';
+  if (d.folga) return d.batidas.some((b) => b.type === 'entrada') ? 'Folga trabalhada' : 'Folga';
   return '';
 }
 

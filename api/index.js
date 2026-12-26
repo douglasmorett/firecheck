@@ -3873,7 +3873,7 @@ function linhaDoEspelho(d) {
   else if (d.em_andamento) ocorrencia = 'Em andamento';
   else if (d.falta) ocorrencia = 'Falta';
   else if (d.incompleto) ocorrencia = 'Batida faltando';
-  else if (d.folga) ocorrencia = d.batidas.length ? 'Folga trabalhada' : 'Folga';
+  else if (d.folga) ocorrencia = d.batidas.some((b) => b.type === 'entrada') ? 'Folga trabalhada' : 'Folga';
   // O que a apuração da CLT achou no dia (art. 58, 59, 66, 71 e 73).
   const achados = [];
   if (d.extra50_min) achados.push(`Extra 50%: ${horasDoPonto(d.extra50_min)}`);

@@ -76,4 +76,12 @@ assert.equal(f.dias[0].falta, true);
 f = await banco('2026-12-26T18:00');
 assert.equal(f.dias[1].falta, true, 'depois da saída, hoje sem batida é falta');
 
+// Folga só com a saída do turno da véspera não é "Folga trabalhada".
+const tela = fs.readFileSync('src/components/ponto/BancoHorasTab.jsx', 'utf8');
+const de = tela.indexOf('function ocorrenciaDoDia');
+const ocorrencia = vm.runInNewContext(`${tela.slice(de, tela.indexOf('\n}', de) + 2)}; ocorrenciaDoDia`);
+assert.equal(ocorrencia({ folga: true, batidas: [{ type: 'saida' }] }), 'Folga');
+assert.equal(ocorrencia({ folga: true, batidas: [{ type: 'entrada' }, { type: 'saida' }] }), 'Folga trabalhada');
+assert.equal(ocorrencia({ folga: true, batidas: [] }), 'Folga');
+
 console.log('ok: turno que vira a meia-noite');
