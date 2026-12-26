@@ -2124,8 +2124,14 @@ async function calcularBancoDeHoras(pool, store, { userId, inicio, fim, tz }) {
           paresDaApuracao = [{ ini: par.ini, fim: meiaNoite + iniAlmoco * 60 }, { ini: meiaNoite + fimAlmoco * 60, fim: par.fim }];
         }
       }
-      const emAndamento = dia === hoje && jornada.isWorkday && agoraMin !== null
-        && agoraMin < (minutosDoRelogio(jornada.horaSaida) ?? 24 * 60);
+      // Turno que vira a meia-noite (ex.: 16:00 às 00:00) só acaba no dia seguinte:
+      // hoje ele nunca terminou, e o de ontem segue correndo até a hora da saída.
+      // Sem isto o dia de hoje entrava como falta, -8 h, antes de o turno começar.
+      const saidaMin = minutosDoRelogio(jornada.horaSaida) ?? 24 * 60;
+      const viraODia = saidaMin <= (minutosDoRelogio(jornada.horaEntrada) ?? -1);
+      const emAndamento = jornada.isWorkday && agoraMin !== null && (viraODia
+        ? dia === hoje || (dia === somarDias(hoje, -1) && agoraMin < saidaMin)
+        : dia === hoje && agoraMin < saidaMin);
       const esperado = temEscala ? minutosEsperadosDaJornada(jornada) : 0;
       const abono = abonoDoDia(p.id, dia);
       const abonado = minutosAbonadosDoLancamento(abono, esperado);
