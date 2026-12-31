@@ -577,6 +577,12 @@ export default function ChecklistExecution() {
   const takePhoto = async (taskId, taskText) => {
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current, canvas = canvasRef.current;
+    // Câmera que ainda não entregou imagem (tela preta) gerava uma foto vazia:
+    // quebrada na tela, e o envio do checklist dava erro (Dany Vet, 31/12/2026).
+    if (!video.videoWidth || !video.videoHeight) {
+      alert('A câmera ainda não mostrou a imagem. Espere aparecer e toque de novo. Se a tela ficar preta, feche a câmera e envie a foto pela câmera do celular.');
+      return;
+    }
     const maxWidth = 800;
     let width = video.videoWidth;
     let height = video.videoHeight;
@@ -728,6 +734,12 @@ export default function ChecklistExecution() {
   const takeSelfie = async () => {
     if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current, canvas = canvasRef.current;
+    // Câmera que ainda não entregou imagem (tela preta) gerava uma foto vazia:
+    // quebrada na tela, e o envio do checklist dava erro (Dany Vet, 31/12/2026).
+    if (!video.videoWidth || !video.videoHeight) {
+      alert('A câmera ainda não mostrou a imagem. Espere aparecer e toque de novo. Se a tela ficar preta, feche a câmera e envie a foto pela câmera do celular.');
+      return;
+    }
     const maxWidth = 600;
     let width = video.videoWidth;
     let height = video.videoHeight;
